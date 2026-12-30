@@ -3,9 +3,12 @@ import TxReader.Message
 /-!
 # TxReader.Example
 
-A real transaction from Solana mainnet, slot 487924483, with the signature
+Two real transactions from Solana mainnet. The first one is of version 0, from slot 487924483, with the signature
 `58Vo27USHc2fpFrTubC2qpt6xUuN8idEQ2Z4CRuGVZbAcWsjCj63K4kCETREoEvpf49Gu2Kwsqu5fX8wSh8AQEEs`.
 `RealTransaction` in `Statements.lean` says how it is read.
+
+The second one is of version 1, from slot 487933969, with the signature
+`2PSbjNSyvnPi2NEZyWetvAULGjqZmGdRB1bkYo8DUXDMU9LWm9WrcvzjWWDKiYiXzukvwweZAttat72o3CChBUp`. See `RealTransactionV1`.
 -/
 
 set_option autoImplicit false
@@ -31,5 +34,18 @@ def realBytes : Bytes :=
    113, 0, 182, 78, 118, 24, 29, 14, 108, 237, 10, 102, 15, 33, 155, 222, 57, 141, 5, 21, 38, 221, 3, 4,
    2, 0, 1, 12, 2, 0, 0, 0, 64, 75, 76, 0, 0, 0, 0, 0, 5, 6, 0, 2, 1, 6, 4, 7,
    1, 1, 7, 4, 3, 6, 2, 0, 10, 12, 215, 26, 0, 0, 0, 0, 0, 0, 8, 0]
+
+/-- The 226 bytes of the transaction of version 1, signatures included. -/
+def realBytesV1 : Bytes :=
+  [129, 1, 0, 1, 15, 0, 0, 0, 181, 94, 24, 248, 70, 105, 251, 45, 101, 94, 107, 230, 154, 207, 142, 203,
+   146, 108, 213, 109, 58, 27, 84, 109, 34, 163, 37, 138, 59, 11, 197, 65, 1, 3, 21, 208, 201, 30, 96, 236,
+   199, 90, 51, 143, 10, 250, 147, 1, 155, 207, 98, 108, 112, 66, 164, 55, 142, 17, 255, 192, 249, 202, 246, 227,
+   47, 214, 201, 207, 183, 114, 35, 44, 119, 195, 28, 46, 255, 49, 209, 169, 89, 119, 25, 235, 56, 129, 15, 124,
+   69, 6, 245, 166, 184, 10, 239, 114, 234, 24, 6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108,
+   205, 218, 182, 26, 252, 77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252, 208, 7, 0, 0, 0, 0,
+   0, 0, 224, 46, 0, 0, 0, 0, 128, 0, 2, 3, 1, 0, 1, 0, 0, 9, 1, 50, 46, 213, 180, 42,
+   62, 161, 0, 118, 240, 199, 37, 45, 103, 195, 22, 130, 97, 204, 206, 168, 67, 86, 227, 184, 29, 126, 89, 125,
+   80, 33, 111, 215, 215, 15, 199, 88, 129, 47, 69, 73, 180, 83, 35, 190, 201, 69, 170, 71, 72, 12, 189, 181,
+   178, 82, 33, 238, 18, 145, 39, 164, 238, 5]
 
 end TxReader

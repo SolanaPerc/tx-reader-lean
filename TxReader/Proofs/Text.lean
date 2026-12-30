@@ -3,7 +3,7 @@ import TxReader.Proofs.Say
 /-!
 # TxReader.Proofs.Text
 
-The first line of the text, and the text of addresses.
+The first line of the text, the whole text, and the text of addresses.
 -/
 
 set_option autoImplicit false
@@ -23,8 +23,23 @@ theorem mem_split_flatten {α : Type} (f : Nat → Line → List α) (l : List L
 theorem textHonest : TextHonest := by
   intro m
   refine ⟨by simp [Screen.text, Screen.head], by decide, fun i line h => ?_⟩
-  obtain ⟨before, after, e⟩ := mem_split_flatten numbered _ _ _ h
-  exact ⟨(say m).head ++ before, after, by simp only [Screen.text, e, List.append_assoc]⟩
+  obtain ⟨before, after, e⟩ := mem_split_flatten (numbered m.version) _ _ _ h
+  refine ⟨(say m).head ++ before, after, ?_⟩
+  have : (say m).version = m.version := rfl
+  simp only [Screen.text, this, e, List.append_assoc]
+
+/-! ## The whole text -/
+
+theorem wholeText : WholeText := by
+  intro m
+  have : (say m).version = m.version := rfl
+  simp only [Screen.text, Screen.head, this]
+  cases m.version <;> simp [Version.settings]
+
+theorem ignoredMarked : IgnoredMarked := by
+  intro m i a _
+  refine ⟨rfl, ?_⟩
+  cases hv : m.version <;> simp [Action.ignored]
 
 /-! ## Addresses -/
 

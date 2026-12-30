@@ -11,6 +11,8 @@ the whole instruction as it is: program, accounts, data. There is no third case 
 An instruction is understood only if its program, its accounts and its data are exactly those of the action: one more
 account or one more byte and it is not understood. If it names an account from a look-up table it is not understood either,
 because the message does not say which address that is.
+
+A message of version 1 also has settings. They are shown on lines of their own.
 -/
 
 set_option autoImplicit false
@@ -152,16 +154,6 @@ inductive Action where
   | loadedDataLimit (bytes : UInt32)
 deriving DecidableEq, Repr
 
-/-- The number `v` in `n` bytes, lowest byte first. -/
-def littleEndian : (n : Nat) → (v : Nat) → Bytes
-  | 0, _ => []
-  | n + 1, v => UInt8.ofNat (v % 256) :: littleEndian n (v / 256)
-
-/-- The number that such bytes stand for. -/
-def ofLittleEndian : Bytes → Nat
-  | [] => 0
-  | x :: rest => x.toNat + 256 * ofLittleEndian rest
-
 /-- The program that carries out an action. -/
 def Action.program : Action → Bytes
   | .sendSol .. => systemProgram
@@ -267,6 +259,14 @@ def readAction (program data : Bytes) (keys : List Bytes) : Option Action :=
   (guess program data keys).filter fun a =>
     a.program = program ∧ a.keys = keys ∧ a.data = data ∧ a.sizes = true
 
+/-- In version 1 the network [takes the fee and the limits only from the settings](https://github.com/anza-xyz/agave/blob/3e2d2a39374b71f33cffdc3f4217edda50b5e43a/runtime-transaction/src/transaction_meta.rs)
+and not from instructions of the compute budget program. Those still run, and use a few compute units, but they set nothing. The
+line of such an action says so. -/
+def Action.ignored (version : Version) (a : Action) : Bool :=
+  match version with
+  | .v1 _ => a.program = computeBudgetProgram
+  | _ => false
+
 /-! ## The lines -/
 
 /-- Why a line is not understood. -/
@@ -310,6 +310,8 @@ def sayInstruction (all : List Account) (ix : Instruction) : Line :=
 
 /-- What the device shows. -/
 structure Screen where
+  /-- With the settings of the message, if it is one of version 1. -/
+  version : Version
   /-- Whether every instruction was understood. If not, the person must be told. -/
   allUnderstood : Bool
   /-- Who pays the fee. -/
@@ -323,7 +325,8 @@ deriving Repr
 def say (m : Message) : Screen :=
   let all := accounts m
   let lines := m.instructions.map (sayInstruction all)
-  { allUnderstood := lines.all (·.isUnderstood)
+  { version := m.version
+    allUnderstood := lines.all (·.isUnderstood)
     payer := all.head?
     signers := all.filter (·.signs)
     lines := lines }

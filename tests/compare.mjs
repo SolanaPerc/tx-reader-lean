@@ -1,17 +1,20 @@
-// Compares this library with @solana/web3.js, on the recorded transactions and on thousands of broken variants of them.
-//   node tests/compare.mjs PATH-TO-tx-reader-tests PATH-TO-tx-reader
+// Compares this library with @solana/web3.js (legacy and version 0) and with Kit, @solana/transactions and
+// @solana/transaction-messages (version 1), on the recorded transactions and on thousands of broken variants of them.
+//   node tests/compare.mjs PATH-TO-tx-reader-tests PATH-TO-tx-reader [FILE for all inputs, see scripts/check-network.sh]
 //
 // The rule, for every input:
-// * both read it: every field is the same (signatures, header, addresses, blockhash, instructions, look-ups, who signs,
-//   what is writable);
-// * web3.js reads it and the library refuses it: `whyRefused` below, written on its own, must find a reason, and the
+// * both read it: every field is the same (signatures, header, settings, addresses, blockhash, instructions, look-ups, who
+//   signs, what is writable);
+// * the other library reads it and the library refuses it: `whyRefused` below, written on its own, must find a reason, and the
 //   library must have named one of the reasons found;
-// * web3.js refuses it: the library must refuse it too.
+// * the other library refuses it: this one must refuse it too.
 // The lines on the screen are compared with how the RPC node read the same instructions, and with web3.js's own decoder for
-// the compute budget.
+// the compute budget. The settings of version 1 are compared with Kit and with how the node read them.
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
-import { VersionedTransaction, PublicKey, ComputeBudgetInstruction, TransactionInstruction } from "@solana/web3.js";
+import { VersionedTransaction, PublicKey, ComputeBudgetInstruction, TransactionInstruction, Message } from "@solana/web3.js";
+import { getTransactionDecoder } from "@solana/transactions";
+import { getCompiledTransactionMessageDecoder, decompileTransactionConfig } from "@solana/transaction-messages";
 
 const binary = process.argv[2];
 const recorded = JSON.parse(fs.readFileSync(new URL("./transactions.json", import.meta.url), "utf8"));
@@ -47,16 +50,50 @@ function readWeb3(bytes) {
   };
 }
 
+// ---- Kit's reading of version 1, as the same objects ----
+
+function readKit(bytes) {
+  let t, m, settings;
+  try {
+    t = getTransactionDecoder().decode(Uint8Array.from(bytes));
+    m = getCompiledTransactionMessageDecoder().decode(t.messageBytes);
+    if (m.version !== 1) return null;
+    settings = decompileTransactionConfig(m.configMask, m.configValues);
+  } catch { return null; }
+  const key = (k) => [...new PublicKey(k).toBytes()];
+  const h = m.header;
+  const t1 = {
+    version: "v1",
+    mask: m.configMask,
+    settings: [settings.priorityFeeLamports, settings.computeUnitLimit, settings.loadedAccountsDataSizeLimit, settings.heapSize].map((v) => (v === undefined ? null : BigInt(v))),
+    signatures: Object.values(t.signatures).map((s) => (s === null ? Array(64).fill(0) : [...s])),
+    header: [h.numSignerAccounts, h.numReadonlySignerAccounts, h.numReadonlyNonSignerAccounts],
+    keys: m.staticAccounts.map(key),
+    blockhash: key(m.lifetimeToken),
+    instructions: m.instructionHeaders.map((x, i) => ({ program: x.programAccountIndex, accounts: [...(m.instructionPayloads[i].instructionAccountIndices ?? [])], data: [...(m.instructionPayloads[i].instructionData ?? [])] })),
+    lookups: [],
+  };
+  // The header means the same as in a legacy message, so web3.js's legacy class says who signs and what is writable.
+  const legacy = new Message({ header: { numRequiredSignatures: t1.header[0], numReadonlySignedAccounts: t1.header[1], numReadonlyUnsignedAccounts: t1.header[2] },
+    accountKeys: m.staticAccounts, recentBlockhash: m.lifetimeToken, instructions: [] });
+  t1.roles = t1.keys.map((_, i) => (legacy.isAccountSigner(i) ? "1" : "0") + (legacy.isAccountWritable(i) ? "1" : "0"));
+  return t1;
+}
+// Bytes that do not begin like version 1 go to web3.js, also a broken variant of version 1.
+const read = (bytes) => (bytes[0] === 129 ? readKit(bytes) : readWeb3(bytes));
+const limit = (bytes) => (bytes[0] === 129 ? 4096 : 1232);
+
 const fields = (t) => [
-  t.version, t.signatures.map(hex).join(","), t.header.join(","), t.keys.map(hex).join(","), hex(t.blockhash),
+  t.version === "v1" ? `v1:${t.settings.map((v) => v ?? "-").join(",")}` : t.version, t.signatures.map(hex).join(","), t.header.join(","), t.keys.map(hex).join(","), hex(t.blockhash),
   t.instructions.map((x) => `${x.program}:${hex(x.accounts)}:${hex(x.data)}`).join(","),
   t.lookups.map((l) => `${hex(l.table)}:${hex(l.writable)}:${hex(l.readOnly)}`).join(","), t.roles.join(","),
 ].join(" ");
 
-// ---- a second writer, and the reasons to be stricter than web3.js ----
+// ---- a second writer, and the reasons to be stricter than the other libraries ----
 
 // `longer` is the number of the length that is written with one needless byte (for broken variants), or -1.
 function write(t, longer = -1) {
+  if (t.version === "v1") return { bytes: writeV1(t), lengths: 0 };
   let n = 0;
   const length = (v) => {
     const out = [];
@@ -77,8 +114,39 @@ function write(t, longer = -1) {
   return { bytes: Buffer.from(out), lengths: n };
 }
 
+// Version 1. `mask`, `counts` (instructions, addresses) and `heads` (program, accounts, bytes of data) can be given wrong.
+function writeV1(t) {
+  const le = (v, n) => Array.from({ length: n }, (_, i) => Number((BigInt(v) >> BigInt(8 * i)) & 255n));
+  const [fee, units, loaded, heap] = t.settings;
+  const mask = t.mask ?? (fee !== null ? 3 : 0) + (units !== null ? 4 : 0) + (loaded !== null ? 8 : 0) + (heap !== null ? 16 : 0);
+  const heads = t.heads ?? t.instructions.map((x) => [x.program, x.accounts.length, x.data.length]);
+  return Buffer.from([129, ...t.header, ...le(mask >>> 0, 4), ...t.blockhash, ...(t.counts ?? [t.instructions.length, t.keys.length]), ...t.keys.flat(),
+    ...(fee !== null ? le(fee, 8) : []), ...[units, loaded, heap].flatMap((v) => (v !== null ? le(v, 4) : [])),
+    ...heads.flatMap(([p, a, d]) => [p, a, ...le(d, 2)]), ...t.instructions.flatMap((x) => [...x.accounts, ...x.data]), ...t.signatures.flat()]);
+}
+
+// What is wrong with bytes of version 1 themselves.
+function walkV1(bytes) {
+  const b = Buffer.from(bytes), why = new Set();
+  if (b.length < 42) return why.add("endsEarly");
+  const mask = b.readUInt32LE(4), bit = (i) => Math.floor(mask / 2 ** i) % 2;
+  if (mask >= 32) why.add("unknownSetting");
+  if (bit(0) !== bit(1)) why.add("halfPriorityFee");
+  if (why.size) return why; // how long the settings are is not known then
+  let p = 42 + 32 * b[41] + 4 * (bit(0) + bit(1) + bit(2) + bit(3) + bit(4));
+  const heads = p;
+  p += 4 * b[40];
+  if (p > b.length) return why.add("endsEarly");
+  for (let i = 0; i < b[40]; i++) p += b[heads + 4 * i + 1] + b.readUInt16LE(heads + 4 * i + 2);
+  p += 64 * b[1];
+  if (p > b.length) why.add("endsEarly");
+  if (p < b.length) why.add("leftOver");
+  return why;
+}
+
 // What is wrong with the bytes themselves: steps through them by their lengths, whatever form these have.
 function walk(bytes) {
+  if (bytes[0] === 129) return walkV1(bytes);
   const why = new Set();
   let p = 0;
   const step = (n) => { p += n; if (p > bytes.length) throw "endsEarly"; };
@@ -117,7 +185,7 @@ function whyRefused(bytes, t) {
   const why = new Set();
   const [s, rs, ro] = t.header;
   const total = t.keys.length + t.lookups.reduce((n, l) => n + l.writable.length + l.readOnly.length, 0);
-  if (bytes.length > 1232) why.add("tooLong");
+  if (bytes.length > limit(bytes)) why.add("tooLong");
   for (const w of walk(bytes)) why.add(w);
   if (why.size === 0 && !write(t).bytes.equals(Buffer.from(bytes))) fail(`other bytes, and no reason: ${hex(bytes)}`);
   if (rs >= s) why.add("noPayer");
@@ -127,7 +195,7 @@ function whyRefused(bytes, t) {
   if (total > 256) why.add("tooManyAccounts");
   if (t.instructions.some((x) => x.program === 0 || x.program >= t.keys.length)) why.add("programIndex");
   if (t.instructions.some((x) => x.accounts.some((i) => i >= total))) why.add("accountIndex");
-  if (t.signatures.length !== s) {
+  if (t.version !== "v1" && t.signatures.length !== s) {
     why.add("signatureCount");
     // The message is refused earlier if the signatures it asks for could not fit.
     if (64 * s + bytes.length - 64 * t.signatures.length > 1232) why.add("tooLong");
@@ -135,17 +203,19 @@ function whyRefused(bytes, t) {
   return why;
 }
 
-const tally = {};
+let tally = {}, tallyBoth = {};
 function compare(name, inputs) {
-  const answers = ask("--fields", inputs);
+  const answers = ask("--fields", inputs), toKit = inputs.filter((b) => b[0] === 129).length;
+  if (process.argv[4]) fs.appendFileSync(process.argv[4], inputs.map((b) => hex(b) + "\n").join(""));
   let both = 0, stricter = 0, neither = 0;
   inputs.forEach((bytes, i) => {
     const ours = answers[i], refused = ours.startsWith("refused ") ? ours.slice(8) : null;
-    const t = readWeb3(bytes);
+    const t = read(bytes), other = bytes[0] === 129 ? "Kit" : "web3.js";
     const show = () => `${name} ${i}: ${hex(bytes)}\n  library: ${ours.slice(0, 200)}`;
     if (t === null) {
       neither++;
-      if (!refused) fail(`web3.js refuses, the library reads: ${show()}`);
+      if (!refused) fail(`${other} refuses, the library reads: ${show()}`);
+      else tallyBoth[refused] = (tallyBoth[refused] ?? 0) + 1;
       return;
     }
     const why = whyRefused(bytes, t);
@@ -156,23 +226,28 @@ function compare(name, inputs) {
     } else {
       both++;
       if (why.size) fail(`read in spite of ${[...why]}: ${show()}`);
-      if (ours !== fields(t)) fail(`different fields: ${show()}\n  web3.js: ${fields(t).slice(0, 200)}`);
+      if (ours !== fields(t)) fail(`different fields: ${show()}\n  ${other}: ${fields(t).slice(0, 200)}`);
     }
   });
-  console.log(`${name}: ${inputs.length} inputs; ${both} read by both with the same fields, ${neither} refused by both, ${stricter} refused only by the library, each with its reason`);
+  console.log(`${name}: ${inputs.length} inputs (${inputs.length - toKit} to web3.js, ${toKit} to Kit); ${both} read by both with the same fields, ${neither} refused by both, ${stricter} refused only by the library, each with its reason`);
   return { both, stricter, neither };
 }
 
 // ---- 1. the recorded transactions ----
 
 const readable = recorded.filter((t) => t.version !== 1).map((t) => ({ ...t, bytes: Buffer.from(t.base64, "base64") }));
-const version1 = recorded.filter((t) => t.version === 1).map((t) => Buffer.from(t.base64, "base64"));
+const version1 = recorded.filter((t) => t.version === 1).map((t) => ({ ...t, bytes: Buffer.from(t.base64, "base64") }));
 const first = compare("recorded transactions (legacy and version 0)", readable.map((t) => t.bytes));
 if (first.both !== readable.length) fail("a recorded transaction was refused");
 for (const t of readable)
   if (!Buffer.from(VersionedTransaction.deserialize(t.bytes).serialize()).equals(t.bytes)) fail(`web3.js writes ${t.signature} differently`);
-ask("--fields", version1).forEach((a) => { if (a !== "refused unknownVersion") fail(`version 1: ${a}`); });
-console.log(`recorded transactions of version 1: ${version1.length}, all refused as an unknown version`);
+const firstV1 = compare("recorded transactions of version 1", version1.map((t) => t.bytes));
+if (firstV1.both !== version1.length) fail("a recorded transaction of version 1 was refused");
+const values = (c) => [c.priorityFee, c.computeUnitLimit, c.loadedAccountsDataSizeLimit, c.heapSize].map((v) => (v === null ? null : BigInt(v)));
+for (const t of version1) {
+  if (readKit(t.bytes).settings.join() !== values(t.config).join()) fail(`the node and Kit read other settings: ${t.signature}`);
+  if (!writeV1(readKit(t.bytes)).equals(t.bytes)) fail(`the second writer writes ${t.signature} differently`);
+}
 
 // ---- 2. the lines ----
 
@@ -221,11 +296,20 @@ function expected(r, accounts, data) {
   return null;
 }
 
+// The four lines for the settings of version 1.
+const settingLines = ({ priorityFee: fee, computeUnitLimit: units, loadedAccountsDataSizeLimit: loaded, heapSize: heap }) => [
+  fee === null ? "Priority fee: not set, so 0" : `Priority fee: ${decimal(fee, 9)} SOL (${fee} lamports) for the whole transaction`,
+  units === null ? "Limit of compute units: not set, so 0" : `Limit of compute units: ${units}`,
+  loaded === null ? "Limit of loaded account data: not set, so 0" : `Limit of loaded account data: ${loaded} bytes`,
+  heap === null ? "Working memory: not set, so 32768 bytes" : `Working memory: ${heap} bytes`,
+];
+
 const kinds = {};
 let understood = 0, open = 0;
 // The whole text has to be the same, line by line: also who signs, what may be changed, and the entries of tables.
-function compareText(bytes, instructions, text, name) {
-  const t = readWeb3(bytes), key = (k) => new PublicKey(Uint8Array.from(k)).toBase58();
+// `config` is how the node read the settings of version 1.
+function compareText(bytes, instructions, text, name, config) {
+  const t = read(bytes), key = (k) => new PublicKey(Uint8Array.from(k)).toBase58();
   const entries = (side) => t.lookups.flatMap((l) => l[side].map((e) => `entry ${e} of table ${key(l.table)} (its address is not in the message)`));
   const places = [...t.keys.map(key), ...entries("writable"), ...entries("readOnly")];
   const account = (i) => {
@@ -242,7 +326,7 @@ function compareText(bytes, instructions, text, name) {
       understood++;
       const kind = want.split(" ").slice(0, 3).join(" ").replace(/ [\d.]+ ?.*/, "").replace(/ \w{32,}.*/, "") + (names[r.program] ? ` (${names[r.program]})` : "");
       kinds[kind] = (kinds[kind] ?? 0) + 1;
-      lines.push(`${i + 1}. ${want}`);
+      lines.push(`${i + 1}. ${want}${t.version === "v1" && r.program === BUDGET ? " (SETS NOTHING: in version 1 only the settings above count)" : ""}`);
     } else {
       open++; all = false;
       const known = [SYSTEM, BUDGET, ASSOCIATED, ...Object.keys(names)].includes(r.program);
@@ -252,21 +336,24 @@ function compareText(bytes, instructions, text, name) {
     }
   });
   lines.unshift(all ? "Every instruction was understood" : "WARNING: this transaction does something that is NOT UNDERSTOOD here",
-    `Instructions: ${instructions.length}`, ...t.keys.slice(0, t.header[0]).map((_, i) => "Signer: " + account(i)), `Fee paid by: ${key(t.keys[0])}`);
+    `Instructions: ${instructions.length}`, ...t.keys.slice(0, t.header[0]).map((_, i) => "Signer: " + account(i)), `Fee paid by: ${key(t.keys[0])}`,
+    ...(t.version === "v1" ? settingLines(config) : []));
   const got = text.split("\t"), at = lines.findIndex((l, i) => l !== got[i]);
   if (at >= 0) fail(`${name}, line ${at}: want "${lines[at]}", got "${got[at]}"`);
   else if (got.length !== lines.length) fail(`${name}: ${got.length} lines instead of ${lines.length}`);
 }
-const texts = ask("--text", readable.map((t) => t.bytes));
-readable.forEach((t, i) => compareText(t.bytes, t.instructions, texts[i], t.signature));
+const all = [...readable, ...version1];
+const texts = ask("--text", all.map((t) => t.bytes));
+all.forEach((t, i) => compareText(t.bytes, t.instructions, texts[i], t.signature, t.config));
 console.log(`lines: ${understood} understood and the same as the node's reading, ${open} not understood and shown in full`);
 console.log("  understood: " + Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join("; "));
 
 // The command line tool: base64 as an argument, hex on standard input, and only the message.
 const tool = process.argv[3];
-readable.forEach((t, i) => {
+all.forEach((t, i) => {
   const run = (args, input) => spawnSync(tool, args, { input, encoding: "utf8" });
-  const { version } = readWeb3(t.bytes), message = t.bytes.subarray(1 + 64 * t.bytes[0]), kind = version === "v0" ? "version 0" : version;
+  const { version } = read(t.bytes), kind = { legacy: "legacy", v0: "version 0", v1: "version 1" }[version];
+  const message = version === "v1" ? t.bytes.subarray(0, t.bytes.length - 64 * t.bytes[1]) : t.bytes.subarray(1 + 64 * t.bytes[0]);
   const lines = texts[i].split("\t").join("\n") + "\n", status = lines.startsWith("WARNING") ? 3 : 0;
   for (const [r, head] of [
     [run([t.base64]), `Transaction, ${kind}, ${t.bytes.length} bytes`],
@@ -313,9 +400,55 @@ for (const t of readable) {
   const fieldsOf = readWeb3(t.bytes);
   for (let i = 0; i < 400; i++) variants.push(Buffer.from(broken(t.bytes, fieldsOf)));
 }
+const shown = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join("; ");
+tally = {}; tallyBoth = {};
 const result = compare("broken variants", variants);
-console.log("  refused only by the library: " + Object.entries(tally).map(([k, n]) => `${k} ${n}`).join("; "));
+console.log("  refused only by the library: " + shown(tally));
 if (!result.both || !result.stricter || !result.neither) fail("the variants do not cover all three cases");
+
+function brokenV1(bytes, t) {
+  const b = [...bytes], at = random(b.length), u = structuredClone(t);
+  const heads = () => (u.heads = u.instructions.map((x) => [x.program, x.accounts.length, x.data.length]));
+  delete u.mask;
+  switch (random(20)) {
+    case 0: return b.slice(0, at);
+    case 1: b[at] ^= 1 << random(8); return b;
+    case 2: b[at] = random(256); return b;
+    case 3: b.splice(at, 1); return b;
+    case 4: b.splice(at, 0, random(256)); return b;
+    case 5: return [...b, ...Array.from({ length: 1 + random(70) }, () => random(256))];
+    case 6: b[random(42)] = random(256); return b;
+    case 7: u.header[random(3)] = random(random(2) ? 256 : u.keys.length + 2); break;
+    case 8: u.mask = random(64); break; // the values stay as they are
+    case 9: { const i = random(32); u.mask = (t.mask ^ (2 ** i)) >>> 0; break; }
+    case 10: { const i = random(4); u.settings[i] = u.settings[i] === null || random(2) ? BigInt(random(2 ** 32)) * (i ? 1n : 4294967297n) : null; break; } // other settings, all in order
+    case 11: u.counts = [u.instructions.length, u.keys.length]; u.counts[random(2)] = random(256); break;
+    case 12: if (u.instructions.length) pick(heads())[random(3)] = random(random(2) ? 256 : 8); break;
+    case 13: if (u.instructions.length) pick(u.instructions).program = random(u.keys.length + 4); break;
+    case 14: { const x = u.instructions.filter((y) => y.accounts.length); if (x.length) { const y = pick(x); y.accounts[random(y.accounts.length)] = random(u.keys.length + 40); } break; }
+    case 15: u.keys[random(u.keys.length)] = [...pick(u.keys)]; break;
+    case 16: if (random(2)) { u.signatures.push([...u.signatures[0]]); if (random(2)) u.header[0]++; } else u.signatures.pop(); break;
+    case 17: u.instructions.splice(random(u.instructions.length + 1), random(2), { program: 1 + random(u.keys.length), accounts: Array.from({ length: random(4) }, () => random(u.keys.length)), data: Array.from({ length: random(300) }, () => random(256)) }); break;
+    case 18: { // exactly the largest size, or a few bytes more
+      const room = 4096 - bytes.length - 4;
+      if (room >= 0) u.instructions.push({ program: 1, accounts: [], data: Array.from({ length: room + pick([0, 0, 1, 2, 500]) }, () => random(256)) }); break; }
+    case 19: return random(2) ? [128 + random(128), ...b.slice(1)] : [1, ...b.slice(-64), ...b.slice(0, -64)]; // another version, or the signature in front
+  }
+  return [...writeV1(u)];
+}
+const variantsV1 = [];
+for (const t of version1) {
+  const fieldsOf = readKit(t.bytes);
+  for (let i = 0; i < 300; i++) variantsV1.push(Buffer.from(brokenV1(t.bytes, fieldsOf)));
+}
+tally = {}; tallyBoth = {};
+const resultV1 = compare("broken variants of version 1", variantsV1);
+console.log("  refused only by the library: " + shown(tally));
+console.log("  refused by both, with the library's reason: " + shown(tallyBoth));
+for (const reason of ["tooLong", "leftOver", "unknownSetting", "noPayer", "headerCounts", "duplicateAccount", "programIndex", "accountIndex"])
+  if (!tally[reason]) fail(`no variant of version 1 was refused with ${reason}`);
+for (const reason of ["endsEarly", "halfPriorityFee", "unknownVersion"]) if (!tallyBoth[reason]) fail(`no variant of version 1 was refused by both with ${reason}`);
+if (!resultV1.both) fail("no broken variant of version 1 is still readable");
 
 // ---- 4. every action once, made by hand from the documented layouts ----
 
@@ -354,8 +487,22 @@ for (const data of [[1, ...le(65536, 4)], [2, ...le(200000, 4)], [3, ...le(big, 
 made.push({ bytes: write({ version: "v0", signatures: [Array(64).fill(7), Array(64).fill(8)], header: [2, 1, 1], keys: [0, 1, 2, 3].map(keyAt), blockhash: keyAt(99),
   instructions: [{ program: 3, accounts: [0, 1, 2, 3, 4, 5, 6, 7], data: [1, 254] }],
   lookups: [{ table: keyAt(20), writable: [9], readOnly: [0, 255] }, { table: keyAt(21), writable: [7], readOnly: [] }] }).bytes, instructions: [{ program: bs(3) }] });
+// Version 1: each of the 16 sets of settings, with the smallest and the largest values, and with actions of the compute budget
+// program, which set nothing there.
+const actions = [[2, ...le(200000, 4)], [3, ...le(big, 8)], [1, ...le(65536, 4)], [4, ...le(5, 4)], [2, 1]];
+for (let mask = 0; mask < 16; mask++)
+  for (const large of [false, true]) {
+    const value = (i, most) => (mask >> i) & 1 ? (large ? most : BigInt(mask % 3)) : null;
+    const settings = [value(0, BigInt(big)), value(1, 4294967295n), value(2, 4294967295n), value(3, 4294967295n)];
+    const instructions = [{ program: 3, accounts: [0, 1], data: [2, 0, 0, 0, ...le(5000, 8)] }, ...actions.slice(mask % 5).map((data) => ({ program: 4, accounts: [], data }))];
+    made.push({
+      bytes: writeV1({ settings, signatures: [Array(64).fill(7), Array(64).fill(0)], header: [2, 1, 2], keys: [keyAt(0), keyAt(1), keyAt(2), ...[SYSTEM, BUDGET].map((p) => [...new PublicKey(p).toBytes()])], blockhash: keyAt(99), instructions }),
+      config: { priorityFee: settings[0], computeUnitLimit: settings[1], loadedAccountsDataSizeLimit: settings[2], heapSize: settings[3] },
+      instructions: instructions.map((x) => (x.program === 3 ? { program: SYSTEM, type: "transfer", info: { source: bs(0), destination: bs(1), lamports: 5000 } } : { program: BUDGET })),
+    });
+  }
 compare("instructions made by hand", made.map((m) => m.bytes));
-ask("--text", made.map((m) => m.bytes)).forEach((text, i) => compareText(made[i].bytes, made[i].instructions, text, `made by hand ${i}`));
+ask("--text", made.map((m) => m.bytes)).forEach((text, i) => compareText(made[i].bytes, made[i].instructions, text, `made by hand ${i}`, made[i].config));
 
 console.log(failures ? `${failures} FAILURES` : "no differences left unexplained");
 process.exit(failures ? 1 : 0);

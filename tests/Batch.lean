@@ -16,7 +16,12 @@ def fields (t : Transaction) : String :=
   let m := t.message
   let list (l : List String) := ",".intercalate l
   " ".intercalate [
-    match m.version with | .legacy => "legacy" | .v0 => "v0",
+    match m.version with
+      | .legacy => "legacy"
+      | .v0 => "v0"
+      | .v1 c =>
+        let value (v : Option Nat) := (v.map toString).getD "-"
+        s!"v1:{value (c.priorityFee.map (·.toNat))},{value (c.computeUnitLimit.map (·.toNat))},{value (c.loadedDataLimit.map (·.toNat))},{value (c.heapSize.map (·.toNat))}",
     list (t.signatures.map hex),
     s!"{m.header.signers},{m.header.readOnlySigners},{m.header.readOnlyOthers}",
     list (m.keys.map hex),

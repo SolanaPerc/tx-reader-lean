@@ -42,3 +42,15 @@ example : TxReader.ProgramsNamed := TxReader.programsNamed
 #print axioms TxReader.programsNamed
 example : TxReader.RealTransaction := TxReader.realTransaction
 #print axioms TxReader.realTransaction
+example : TxReader.SettingsFromBytes := TxReader.settingsFromBytes
+#print axioms TxReader.settingsFromBytes
+example : TxReader.UnknownSettingsRefused := TxReader.unknownSettingsRefused
+#print axioms TxReader.unknownSettingsRefused
+example : TxReader.WholeText := TxReader.wholeText
+#print axioms TxReader.wholeText
+example : TxReader.IgnoredMarked := TxReader.ignoredMarked
+#print axioms TxReader.ignoredMarked
+example : TxReader.RealTransactionV1 := TxReader.realTransactionV1
+#print axioms TxReader.realTransactionV1
+example : TxReader.SignersShown := TxReader.signersShown
+#print axioms TxReader.signersShown

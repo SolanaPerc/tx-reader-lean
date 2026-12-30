@@ -106,21 +106,49 @@ def Reason.text : Reason → String
   | .accountFromTable => "an account comes from a look-up table"
   | .unknownInstruction => "unknown instruction of a known program"
 
-def Line.text : Line → List String
-  | .understood a => [a.text]
+/-- Said of an action whose fee or limit does not count in this version. -/
+def ignoredText : String := " (SETS NOTHING: in version 1 only the settings above count)"
+
+def Line.text (version : Version) : Line → List String
+  | .understood a => [a.text ++ if a.ignored version then ignoredText else ""]
   | .notUnderstood why program named data =>
     [s!"NOT UNDERSTOOD ({why.text}): program {program.place.text}, accounts: {named.length}, bytes of data: {data.length}"]
       ++ named.map (fun a => "     account " ++ a.text)
       ++ [s!"     data {if data = [] then "(none)" else hex data}"]
 
 /-- Puts the number of the instruction in front of its first line. -/
-def numbered (n : Nat) (line : Line) : List String :=
-  match line.text with
+def numbered (version : Version) (n : Nat) (line : Line) : List String :=
+  match line.text version with
   | [] => []
   | first :: more => s!"{n + 1}. {first}" :: more
 
 def warning : String := "WARNING: this transaction does something that is NOT UNDERSTOOD here"
 def allClear : String := "Every instruction was understood"
+
+/-! ## The settings of version 1 -/
+
+def priorityFeeText : Option UInt64 → String
+  | none => "Priority fee: not set, so 0"
+  | some fee => s!"Priority fee: {decimal fee.toNat 9} SOL ({fee} lamports) for the whole transaction"
+
+def computeUnitText : Option UInt32 → String
+  | none => "Limit of compute units: not set, so 0"
+  | some units => s!"Limit of compute units: {units}"
+
+def loadedDataText : Option UInt32 → String
+  | none => "Limit of loaded account data: not set, so 0"
+  | some bytes => s!"Limit of loaded account data: {bytes} bytes"
+
+def heapSizeText : Option UInt32 → String
+  | none => "Working memory: not set, so 32768 bytes"
+  | some bytes => s!"Working memory: {bytes} bytes"
+
+/-- One line for each setting, also for one that the message does not set. -/
+def Version.settings : Version → List String
+  | .legacy => []
+  | .v0 => []
+  | .v1 c => [priorityFeeText c.priorityFee, computeUnitText c.computeUnitLimit, loadedDataText c.loadedDataLimit,
+      heapSizeText c.heapSize]
 
 /-- The lines above the instructions. -/
 def Screen.head (s : Screen) : List String :=
@@ -128,16 +156,19 @@ def Screen.head (s : Screen) : List String :=
     :: s!"Instructions: {s.lines.length}"
     :: s.signers.map (fun a => "Signer: " ++ a.text)
     ++ (s.payer.toList.map fun a => "Fee paid by: " ++ a.place.text)
+    ++ s.version.settings
 
-def Screen.text (s : Screen) : List String := s.head ++ (s.lines.mapIdx numbered).flatten
+def Screen.text (s : Screen) : List String := s.head ++ (s.lines.mapIdx (numbered s.version)).flatten
 
 def Problem.text : Problem → String
-  | .tooLong => "longer than a transaction may be (1232 bytes with its signatures)"
+  | .tooLong => "longer than a transaction may be (with its signatures 1232 bytes, or 4096 in version 1)"
   | .endsEarly => "the bytes end in the middle of something"
   | .leftOver => "bytes are left over after the end"
   | .lengthNotShortest => "a length is not written in its shortest form"
   | .lengthTooLarge => "a length is too large"
-  | .unknownVersion => "neither a legacy message nor version 0"
+  | .unknownVersion => "not a legacy message, and not version 0 or 1"
+  | .unknownSetting => "a setting that is not known here"
+  | .halfPriorityFee => "only half of a priority fee"
   | .noPayer => "no writable signer to pay the fee"
   | .headerCounts => "the header counts more accounts than are listed"
   | .duplicateAccount => "an address is listed twice"

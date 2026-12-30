@@ -1,7 +1,7 @@
 // Records a small varied set of real transactions from a public mainnet RPC node, with read-only calls, into
 // tests/transactions.json: the raw bytes, and how the node itself reads the instructions ("jsonParsed").
 //   node tests/record.mjs [RPC URL]
-// Transactions of version 1 are recorded too: the reader has to refuse them.
+// Most of the transactions of version 1 come from record-v1.mjs.
 // The file is in the repository, so the tests do not need this script or the network.
 import fs from "node:fs";
 

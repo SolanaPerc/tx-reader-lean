@@ -15,7 +15,7 @@ namespace TxReader
 
 /-- Why some bytes are refused. -/
 inductive Problem where
-  /-- More than 1232 bytes, counting the signatures. -/
+  /-- More than 1232 bytes, or 4096 in version 1, counting the signatures. -/
   | tooLong
   /-- The bytes end in the middle of something. -/
   | endsEarly
@@ -25,8 +25,12 @@ inductive Problem where
   | lengthNotShortest
   /-- A length above 65535. -/
   | lengthTooLarge
-  /-- Not legacy and not version 0. -/
+  /-- Not legacy, version 0 or version 1. -/
   | unknownVersion
+  /-- Version 1: the message has a setting that this library does not know. -/
+  | unknownSetting
+  /-- Version 1: only one of the two bits for the priority fee. -/
+  | halfPriorityFee
   /-- No writable signer, so nobody to pay the fee. -/
   | noPayer
   /-- The header counts more accounts than are listed. -/
@@ -109,18 +113,89 @@ def readBody (version : Version) : Reader Message := fun b => do
   | .v0 => do
     let (lookups, b) ← readList readLookup b
     .ok (⟨version, header, keys, blockhash, instructions, lookups⟩, b)
+  | .v1 _ => .error .unknownVersion -- never asked for: `readBodyV1` reads these
 
-/-- The first byte tells the version: below 128 it is already the header of a legacy message, 128 is version 0. -/
+/-! ## Version 1 -/
+
+/-- Read a number of `n` bytes, lowest byte first. -/
+def readNumber (n : Nat) : Reader Nat := fun b => do
+  let (x, b) ← readMany readByte n b
+  .ok (ofLittleEndian x, b)
+
+def readU64 : Reader UInt64 := fun b => do
+  let (x, b) ← readNumber 8 b
+  .ok (UInt64.ofNat x, b)
+
+def readU32 : Reader UInt32 := fun b => do
+  let (x, b) ← readNumber 4 b
+  .ok (UInt32.ofNat x, b)
+
+/-- Read something only if it is there. -/
+def readIf {α : Type} (there : Bool) (read : Reader α) : Reader (Option α) := fun b =>
+  if there then do
+    let (x, b) ← read b
+    .ok (some x, b)
+  else .ok (none, b)
+
+/-- Go on only if `c` holds. -/
+def need (c : Prop) [Decidable c] (p : Problem) : Except Problem Unit :=
+  if c then .ok () else .error p
+
+/-- Read the settings that the mask announces. A bit without a meaning is refused, not skipped. -/
+def readConfig (mask : Nat) : Reader Config := fun b => do
+  need (mask < 32) .unknownSetting
+  need (mask % 4 = 0 ∨ mask % 4 = 3) .halfPriorityFee
+  let (priorityFee, b) ← readIf (mask % 4 = 3) readU64 b
+  let (computeUnitLimit, b) ← readIf (mask / 4 % 2 = 1) readU32 b
+  let (loadedDataLimit, b) ← readIf (mask / 8 % 2 = 1) readU32 b
+  let (heapSize, b) ← readIf (mask / 16 % 2 = 1) readU32 b
+  .ok (⟨priorityFee, computeUnitLimit, loadedDataLimit, heapSize⟩, b)
+
+/-- The program of an instruction, how many accounts it has, and how many bytes of data. -/
+abbrev InstructionHead := UInt8 × Nat × Nat
+
+def readInstructionHead : Reader InstructionHead := fun b => do
+  let (program, b) ← readByte b
+  let (accounts, b) ← readNumber 1 b
+  let (data, b) ← readNumber 2 b
+  .ok ((program, accounts, data), b)
+
+/-- The accounts and the data of the instructions with these heads. -/
+def readInstructionTails : List InstructionHead → Reader (List Instruction)
+  | [], b => .ok ([], b)
+  | (program, accounts, data) :: heads, b => do
+    let (accounts, b) ← readMany readByte accounts b
+    let (data, b) ← readMany readByte data b
+    let (more, b) ← readInstructionTails heads b
+    .ok (⟨program, accounts, data⟩ :: more, b)
+
+/-- A version 1 message without its first byte. -/
+def readBodyV1 : Reader Message := fun b => do
+  let (header, b) ← readHeader b
+  let (mask, b) ← readNumber 4 b
+  let (blockhash, b) ← readMany readByte 32 b
+  let (instructionCount, b) ← readNumber 1 b
+  let (keyCount, b) ← readNumber 1 b
+  let (keys, b) ← readMany (readMany readByte 32) keyCount b
+  let (config, b) ← readConfig mask b
+  let (heads, b) ← readMany readInstructionHead instructionCount b
+  let (instructions, b) ← readInstructionTails heads b
+  .ok (⟨.v1 config, header, keys, blockhash, instructions, []⟩, b)
+
+/-! ## All versions -/
+
+/-- The first byte tells the version: below 128 it is already the header of a legacy message, 128 is version 0, 129 is
+version 1. -/
 def readMessage : Reader Message
   | [] => .error .endsEarly
   | x :: b =>
     if x.toNat < 128 then readBody .legacy (x :: b)
     else if x.toNat = 128 then readBody .v0 b
+    else if x.toNat = 129 then readBodyV1 b
     else .error .unknownVersion
 
-/-- Go on only if `c` holds. -/
-def need (c : Prop) [Decidable c] (p : Problem) : Except Problem Unit :=
-  if c then .ok () else .error p
+/-- The most bytes that something with this first byte may have. -/
+def limit (b : Bytes) : Nat := if (b.headD 0).toNat = 129 then maxSizeV1 else maxSize
 
 /-- The rules of `WellFormed` that are not already forced by the reading. -/
 def check (m : Message) : Except Problem Unit := do
@@ -136,19 +211,30 @@ def check (m : Message) : Except Problem Unit := do
 
 /-- **Read a message**, the part of a transaction that is signed. -/
 def parse (b : Bytes) : Except Problem Message := do
-  need (b.length ≤ maxSize) .tooLong
+  need (b.length ≤ limit b) .tooLong
   let (m, rest) ← readMessage b
   need (rest = []) .leftOver
   check m
-  need (1 + 64 * m.header.signers.toNat + b.length ≤ maxSize) .tooLong
+  need (m.version.countSize + 64 * m.header.signers.toNat + b.length ≤ m.version.maxSize) .tooLong
   .ok m
 
-/-- **Read a whole transaction**: the signatures, then the message. A first byte of 128 or more is not a number of signatures
-that could fit: transactions of version 1 begin like that. -/
-def parseTransaction (b : Bytes) : Except Problem Transaction := do
+/-- A transaction of version 1: the message, then one signature for each signer. -/
+def parseTransactionV1 (b : Bytes) : Except Problem Transaction := do
+  need (b.length ≤ maxSizeV1) .tooLong
+  let (m, rest) ← readMessage b
+  let (signatures, rest) ← readMany (readMany readByte 64) m.header.signers.toNat rest
+  need (rest = []) .leftOver
+  check m
+  .ok ⟨signatures, m⟩
+
+/-- **Read a whole transaction**. One of version 1 begins with its message, so with the byte 129. Otherwise the signatures come
+first, and then a first byte of 128 or more is not a number of signatures that could fit. -/
+def parseTransaction (b : Bytes) : Except Problem Transaction :=
+  if (b.headD 0).toNat = 129 then parseTransactionV1 b else do
   need ((b.headD 0).toNat < 128) .unknownVersion
   need (b.length ≤ maxSize) .tooLong
   let (signatures, rest) ← readList (readMany readByte 64) b
+  need ((rest.headD 0).toNat ≠ 129) .unknownVersion -- a version 1 message has its signatures after it
   let m ← parse rest
   need (signatures.length = m.header.signers.toNat) .signatureCount
   .ok ⟨signatures, m⟩

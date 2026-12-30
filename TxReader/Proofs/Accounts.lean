@@ -153,4 +153,27 @@ theorem payerShown : PayerShown := by
   simp
   omega
 
+theorem signersShown : SignersShown := by
+  intro b m _
+  have none : ∀ l : List Account, (∀ a ∈ l, a.signs = false) → l.filter (·.signs) = [] := fun l h =>
+    List.filter_eq_nil_iff.2 fun a ha => by simp [h a ha]
+  have all : ∀ l : List Account, (∀ a ∈ l, a.signs = true) → l.filter (·.signs) = l := fun l h =>
+    List.filter_eq_self.2 h
+  simp only [say, accounts, List.filter_append]
+  have mapped : ∀ (l : List Bytes) (s w : Bool), ∀ a ∈ l.map (fun k => (⟨.listed k, s, w⟩ : Account)), a.signs = s :=
+    fun l s w a ha => by obtain ⟨_, _, rfl⟩ := List.mem_map.1 ha; rfl
+  have fromTables : ∀ (f : Lookup → List UInt8) (w : Bool),
+      ∀ a ∈ m.lookups.flatMap (fun l => (f l).map fun e => (⟨.inTable l.table e, false, w⟩ : Account)), a.signs = false :=
+    fun f w a ha => by
+      simp only [List.mem_flatMap, List.mem_map] at ha
+      obtain ⟨_, _, _, _, rfl⟩ := ha; rfl
+  rw [all _ (mapped _ true true), all _ (mapped _ true false), none _ (mapped _ false true), none _ (mapped _ false false),
+    none _ (fromTables (·.writable) true), none _ (fromTables (·.readOnly) false)]
+  simp only [List.append_nil, List.map_append, List.map_map, Function.comp_def]
+  rw [← List.map_append]
+  have : (m.keys.take m.header.signers.toNat).take (m.header.signers.toNat - m.header.readOnlySigners.toNat) =
+      m.keys.take (m.header.signers.toNat - m.header.readOnlySigners.toNat) := by
+    rw [List.take_take, Nat.min_eq_left (Nat.sub_le _ _)]
+  rw [← this, List.take_append_drop]
+
 end TxReader

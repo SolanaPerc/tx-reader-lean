@@ -12,17 +12,6 @@ namespace TxReader
 
 /-! ## Numbers in bytes -/
 
-theorem littleEndian_length (n v : Nat) : (littleEndian n v).length = n := by
-  induction n generalizing v <;> simp_all [littleEndian]
-
-theorem ofLittleEndian_littleEndian (n v : Nat) (h : v < 256 ^ n) : ofLittleEndian (littleEndian n v) = v := by
-  induction n generalizing v with
-  | zero => simp at h; simp [littleEndian, ofLittleEndian, h]
-  | succ n ih =>
-    have : v / 256 < 256 ^ n := by rw [Nat.div_lt_iff_lt_mul (by decide)]; rw [Nat.pow_succ] at h; exact h
-    simp only [littleEndian, ofLittleEndian, ih _ this, UInt8.toNat_ofNat']
-    omega
-
 theorem u64At_data (a c : Bytes) (n : Nat) (hn : a.length = n) (v : UInt64) :
     u64At (a ++ (littleEndian 8 v.toNat ++ c)) n = v := by
   have h := v.toNat_lt
@@ -36,6 +25,97 @@ theorem u32At_data (a : Bytes) (n : Nat) (hn : a.length = n) (v : UInt32) :
   subst hn
   rw [u32At, List.drop_left, List.take_of_length_le (by simp [littleEndian_length]), ofLittleEndian_littleEndian _ _ (by omega)]
   simp
+
+/-! ## The settings of version 1 -/
+
+theorem u32At_data' (a c : Bytes) (n : Nat) (hn : a.length = n) (v : UInt32) :
+    u32At (a ++ (littleEndian 4 v.toNat ++ c)) n = v := by
+  have h := v.toNat_lt
+  subst hn
+  rw [u32At, List.drop_left, List.take_left' (littleEndian_length _ _), ofLittleEndian_littleEndian _ _ (by omega)]
+  simp
+
+theorem mask_bytes (c : Config) (m : Message) :
+    ofLittleEndian (((129 :: writeBodyV1 c m).drop 4).take 4) = c.mask := by
+  have : c.mask < 256 ^ 4 := by simp only [Config.mask]; repeat' split
+                                all_goals decide
+  simp only [writeBodyV1, List.append_assoc, List.cons_append, List.nil_append, List.drop_succ_cons, List.drop_zero]
+  rw [List.take_left' (littleEndian_length _ _), ofLittleEndian_littleEndian _ _ this]
+
+theorem settingsFromBytes : SettingsFromBytes := by
+  intro b m c hb hv
+  obtain ⟨h, rfl⟩ := readsExactly b m hb
+  have keys : (m.keys.flatMap id).length = 32 * m.keys.length := length_keys _ h.keySizes
+  have e : serialize m = 129 :: writeBodyV1 c m := by simp only [serialize, hv]
+  have values : ∃ tail, (serialize m).drop (42 + 32 * m.keys.length) = writeConfig c ++ tail := by
+    refine ⟨m.instructions.flatMap writeInstructionHead ++ m.instructions.flatMap writeInstructionTail, ?_⟩
+    have : serialize m = (129 :: ([m.header.signers, m.header.readOnlySigners, m.header.readOnlyOthers]
+        ++ littleEndian 4 c.mask ++ m.blockhash ++ [UInt8.ofNat m.instructions.length, UInt8.ofNat m.keys.length]
+        ++ m.keys.flatMap id)) ++ (writeConfig c ++
+          (m.instructions.flatMap writeInstructionHead ++ m.instructions.flatMap writeInstructionTail)) := by
+      rw [e]; simp [writeBodyV1]
+    rw [this]
+    refine List.drop_left' ?_
+    simp only [List.length_cons, List.length_append, List.length_nil, littleEndian_length, h.blockhashSize, keys]
+    omega
+  obtain ⟨tail, values⟩ := values
+  simp only [values]
+  rw [e, mask_bytes]
+  obtain ⟨f, u, d, w⟩ := c
+  have f0 := fun (v : UInt64) (t : Bytes) => u64At_data [] t 0 rfl v
+  have u0 := fun (v : UInt32) (t : Bytes) => u32At_data' [] t 0 rfl v
+  have u1 := fun (x : UInt32) (v : UInt32) (t : Bytes) =>
+    u32At_data' (littleEndian 4 x.toNat) t 4 (littleEndian_length _ _) v
+  have u1' := fun (x : UInt64) (v : UInt32) (t : Bytes) =>
+    u32At_data' (littleEndian 8 x.toNat) t 8 (littleEndian_length _ _) v
+  have u2 := fun (x y : UInt32) (v : UInt32) (t : Bytes) =>
+    u32At_data' (littleEndian 4 x.toNat ++ littleEndian 4 y.toNat) t 8 (by simp [littleEndian_length]) v
+  have u2' := fun (x : UInt64) (y : UInt32) (v : UInt32) (t : Bytes) =>
+    u32At_data' (littleEndian 8 x.toNat ++ littleEndian 4 y.toNat) t 12 (by simp [littleEndian_length]) v
+  have u3' := fun (x : UInt64) (y z : UInt32) (v : UInt32) (t : Bytes) =>
+    u32At_data' (littleEndian 8 x.toNat ++ littleEndian 4 y.toNat ++ littleEndian 4 z.toNat) t 16
+      (by simp [littleEndian_length]) v
+  simp only [List.nil_append, List.append_assoc] at f0 u0 u1 u1' u2 u2' u3'
+  cases f <;> cases u <;> cases d <;> cases w <;>
+    simp [Config.mask, writeConfig, writeOption, f0, u0, u1, u1', u2, u2', u3']
+
+theorem unknownSettingsRefused : UnknownSettingsRefused := by
+  intro b hb mask hm
+  have v1 : ∀ m : Message, Shaped m → (serialize m).head? = some 129 → ∃ c, m.version = .v1 c := by
+    intro m hs h
+    rw [← serialize_head hs]
+    cases hl : serialize m <;> simp_all
+  constructor
+  · intro m h
+    obtain ⟨hw, e⟩ := readsExactly b m h
+    obtain ⟨c, hv⟩ := v1 m hw.shaped (e ▸ hb)
+    obtain ⟨-, h1, h2, -⟩ := settingsFromBytes b m c h hv
+    omega
+  · intro t h
+    obtain ⟨hw, e⟩ := transactionReadsExactly b t h
+    have hv : ∃ c, t.message.version = .v1 c := by
+      have small : t.signatures.length < 128 := by
+        have := hw.message.fits.1; have := hw.signatureCount; omega
+      cases hv : t.message.version with
+      | v1 c => exact ⟨c, rfl⟩
+      | _ =>
+        all_goals
+          rw [← e] at hb
+          simp [serializeTransaction, hv, writeList, writeLength, small] at hb
+          have := congrArg UInt8.toNat hb
+          simp at this
+          omega
+    obtain ⟨c, hv⟩ := hv
+    obtain ⟨-, h1, h2, -⟩ := settingsFromBytes _ t.message c (readsBack _ hw.message) hv
+    have same : mask = ofLittleEndian (((serialize t.message).drop 4).take 4) := by
+      show ofLittleEndian ((b.drop 4).take 4) = _
+      rw [← e]
+      simp only [serializeTransaction, serialize, hv, mask_bytes]
+      have : c.mask < 256 ^ 4 := by simp only [Config.mask]; repeat' split
+                                    all_goals decide
+      simp only [writeBodyV1, List.append_assoc, List.cons_append, List.nil_append, List.drop_succ_cons, List.drop_zero]
+      rw [List.take_left' (littleEndian_length _ _), ofLittleEndian_littleEndian _ _ this]
+    omega
 
 /-! ## The guess is right for every action -/
 

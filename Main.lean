@@ -18,7 +18,7 @@ def usage : String :=
   "Reads a Solana transaction (or with --message only its message), in hex or base64, from TEXT or standard input."
 
 def show_ (what : String) (size : Nat) (m : Message) : IO UInt32 := do
-  let kind := match m.version with | .legacy => "legacy" | .v0 => "version 0"
+  let kind := match m.version with | .legacy => "legacy" | .v0 => "version 0" | .v1 _ => "version 1"
   IO.println s!"{what}, {kind}, {size} bytes"
   let screen := say m
   for line in screen.text do IO.println line
@@ -36,7 +36,7 @@ def main (args : List String) : IO UInt32 := do
     | [] => (← IO.getStdin).readToEnd
   let text := String.ofList (raw.toList.filter (!·.isWhitespace))
   -- Two digits for a byte: anything longer cannot be a transaction, and is not even decoded.
-  if text.length > 2 * maxSize then
+  if text.length > 2 * maxSizeV1 then
     IO.println s!"REFUSED: {Problem.tooLong.text}"
     return 1
   let bytes? :=

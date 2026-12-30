@@ -1,0 +1,12 @@
+# Only for scripts/check-network.sh.
+[package]
+name = "network-readers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+agave-transaction-view = "=10.1.0"
+solana-message = { git = "https://github.com/anza-xyz/solana-sdk", rev = "e45c2415bc15076e2db390e0aedf7c5bc764b3a7", features = ["wincode"] }
+solana-transaction = { git = "https://github.com/anza-xyz/solana-sdk", rev = "e45c2415bc15076e2db390e0aedf7c5bc764b3a7", features = ["wincode"] }
+wincode = "=0.6.3"

@@ -35,8 +35,37 @@ def TransactionReadsBack : Prop :=
 def TransactionReadsExactly : Prop :=
   ∀ (b : Bytes) (t : Transaction), parseTransaction b = .ok t → WellFormedTransaction t ∧ serializeTransaction t = b
 
-/-- Nothing above 1232 bytes is read. -/
-def SizeLimit : Prop := ∀ (b : Bytes) (t : Transaction), parseTransaction b = .ok t → b.length ≤ 1232
+/-- No legacy or version 0 transaction above 1232 bytes is read, and none of version 1 above 4096. -/
+def SizeLimit : Prop := ∀ (b : Bytes) (t : Transaction), parseTransaction b = .ok t →
+  match t.message.version with
+  | .legacy => b.length ≤ 1232
+  | .v0 => b.length ≤ 1232
+  | .v1 _ => b.length ≤ 4096
+
+/-! ## The settings of version 1 -/
+
+/-- **b. The settings are taken from the right bytes.** Bytes 4 to 7 of a version 1 message are the mask, a number with lowest
+byte first. It has only the five known bits, and both or none of the two for the priority fee. The values stand after the
+addresses, only those with their bit set, in the order fee (8 bytes), compute units, loaded data, working memory (4 bytes
+each). -/
+def SettingsFromBytes : Prop := ∀ (b : Bytes) (m : Message) (c : Config), parse b = .ok m → m.version = .v1 c →
+  let mask := ofLittleEndian ((b.drop 4).take 4)
+  let values := b.drop (42 + 32 * m.keys.length)
+  let units := if mask % 4 = 3 then 8 else 0
+  let loaded := units + if mask / 4 % 2 = 1 then 4 else 0
+  let heap := loaded + if mask / 8 % 2 = 1 then 4 else 0
+  b.head? = some 129 ∧ mask < 32 ∧ (mask % 4 = 0 ∨ mask % 4 = 3) ∧
+  c.priorityFee = (if mask % 4 = 3 then some (u64At values 0) else none) ∧
+  c.computeUnitLimit = (if mask / 4 % 2 = 1 then some (u32At values units) else none) ∧
+  c.loadedDataLimit = (if mask / 8 % 2 = 1 then some (u32At values loaded) else none) ∧
+  c.heapSize = (if mask / 16 % 2 = 1 then some (u32At values heap) else none)
+
+/-- **b. An unknown setting is never skipped.** Bytes that begin like a version 1 message, with a bit in the mask that has no
+meaning or with half of a priority fee, are read neither as a message nor as a transaction. -/
+def UnknownSettingsRefused : Prop := ∀ b : Bytes, b.head? = some 129 →
+  let mask := ofLittleEndian ((b.drop 4).take 4)
+  (32 ≤ mask ∨ mask % 4 = 1 ∨ mask % 4 = 2) →
+    (∀ m, parse b ≠ .ok m) ∧ ∀ t, parseTransaction b ≠ .ok t
 
 /-! ## Accounts -/
 
@@ -76,6 +105,10 @@ def OneRole : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m → ∀ (i 
 /-- The screen names a fee payer: the first address, a writable signer. -/
 def PayerShown : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
   ∃ key, m.keys.head? = some key ∧ (say m).payer = some ⟨.listed key, true, true⟩
+
+/-- **c. The screen lists everybody who signs**: exactly the first `s` addresses, in order. -/
+def SignersShown : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
+  (say m).signers.map (·.place) = (m.keys.take m.header.signers.toNat).map .listed
 
 /-! ## The lines -/
 
@@ -149,7 +182,28 @@ def SummaryHonest : Prop := ∀ m : Message,
 with the sentence that everything was understood. The text of every line is in it. -/
 def TextHonest : Prop := ∀ m : Message,
   ((say m).text.head? = some (if (say m).allUnderstood then allClear else warning)) ∧ allClear ≠ warning ∧
-  ∀ (i : Nat) (line : Line), (say m).lines[i]? = some line → ∃ before after, (say m).text = before ++ numbered i line ++ after
+  ∀ (i : Nat) (line : Line), (say m).lines[i]? = some line → ∃ before after, (say m).text = before ++ numbered m.version i line ++ after
+
+/-- **d. The whole text**, and there is nothing else in it: whether everything was understood, the number of instructions, the
+signers, the fee payer, in version 1 one line for each of the four settings (also for one that is not set), and the text of each
+line in order. -/
+def WholeText : Prop := ∀ m : Message, (say m).text =
+  [if (say m).allUnderstood then allClear else warning, s!"Instructions: {(say m).lines.length}"]
+    ++ (say m).signers.map (fun a => "Signer: " ++ a.text)
+    ++ (say m).payer.toList.map (fun a => "Fee paid by: " ++ a.place.text)
+    ++ (match m.version with
+        | .legacy => []
+        | .v0 => []
+        | .v1 c => [priorityFeeText c.priorityFee, computeUnitText c.computeUnitLimit, loadedDataText c.loadedDataLimit,
+            heapSizeText c.heapSize])
+    ++ ((say m).lines.mapIdx (numbered m.version)).flatten
+
+/-- **d. An action that sets nothing is marked.** The text of an understood action is its number and its own text. Exactly for an
+action of the compute budget program in a version 1 message, `ignoredText` follows. (An instruction of that program that is not
+one of the actions is not understood, as in the other versions.) -/
+def IgnoredMarked : Prop := ∀ (m : Message) (i : Nat) (a : Action), (say m).lines[i]? = some (.understood a) →
+  numbered m.version i (.understood a) = [s!"{i + 1}. {a.text ++ if a.ignored m.version then ignoredText else ""}"] ∧
+  (a.ignored m.version = true ↔ (∃ c, m.version = .v1 c) ∧ a.program = computeBudgetProgram)
 
 /-- Two different addresses never have the same text. -/
 def AddressesDiffer : Prop := ∀ key key' : Bytes, key.length = 32 → key'.length = 32 → address key = address key' → key = key'
@@ -175,5 +229,18 @@ def RealTransaction : Prop := ∃ t : Transaction, parseTransaction realBytes = 
     "1. Send 0.005 SOL (5000000 lamports) from 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N to 9CZMaN9hUZR2j8kw5WcTrzgezu1XNXUZSCy4UfZJRbe6",
     "2. Create token account GHH1AHwzsJmB2Av8iMU61va4pF75LkW5PsPvjUHTevoD of 9CZMaN9hUZR2j8kw5WcTrzgezu1XNXUZSCy4UfZJRbe6 for token A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS if it does not exist, paid by 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (SPL Token)",
     "3. Send 0.00006871 of token A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS (6871 units, 8 decimals) from token account 5N5mNV2TUaZcsxkQp6vLnwgUayL7dSxwSKjN8SXxWM1U to token account GHH1AHwzsJmB2Av8iMU61va4pF75LkW5PsPvjUHTevoD, by authority of 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (SPL Token)"]
+
+/-- **The same for version 1**, with its settings. -/
+def RealTransactionV1 : Prop := ∃ t : Transaction, parseTransaction realBytesV1 = .ok t ∧ WellFormedTransaction t ∧
+  (∃ c, t.message.version = .v1 c) ∧ (say t.message).text = [
+    "Every instruction was understood",
+    "Instructions: 1",
+    "Signer: 2UADLZxxVz8Efte2dR4zWkR4v2dDBwPUrwxEX8ddKiHb (signs, may be changed)",
+    "Fee paid by: 2UADLZxxVz8Efte2dR4zWkR4v2dDBwPUrwxEX8ddKiHb",
+    "Priority fee: 0.000002 SOL (2000 lamports) for the whole transaction",
+    "Limit of compute units: 12000",
+    "Limit of loaded account data: 8388608 bytes",
+    "Working memory: not set, so 32768 bytes",
+    "1. Close token account or mint EanesC5iggCWXoQfCkxd8E1jRqpPnjM2EFyryjBs4phM and send its SOL to 2UADLZxxVz8Efte2dR4zWkR4v2dDBwPUrwxEX8ddKiHb, by authority of 2UADLZxxVz8Efte2dR4zWkR4v2dDBwPUrwxEX8ddKiHb (Token-2022)"]
 
 end TxReader

@@ -7,7 +7,7 @@
 # 3. no sorry, admit, native_decide, bv_decide, axiom, partial, unsafe, extern, implemented_by, csimp, opaque or
 #    skipKernelTC in any Lean file
 # 4. Lean's own second check of the compiled proofs (leanchecker)
-# 5. the tests against @solana/web3.js (tests/compare.mjs) and the example of the README
+# 5. the tests against @solana/web3.js and, for version 1, Kit (tests/compare.mjs) and the example of the README
 # 6. how long one transaction takes
 # Needs elan and node with npm. The first run downloads Lean and the npm packages pinned in tests/package-lock.json.
 # Logs go to build/check/.
@@ -27,7 +27,7 @@ grep -o 'Build completed successfully[^.]*' "$LOG/lake-build.log"
 if grep -n '^warning' "$LOG/lake-build.log"; then fail "warnings in the build"; fi
 
 step "2. claims and axioms"
-claims=$(grep -oE '^def [A-Z][A-Za-z]* : Prop' TxReader/Statements.lean | cut -d' ' -f2)
+claims=$(grep -oE '^def [A-Z][A-Za-z0-9]* : Prop' TxReader/Statements.lean | cut -d' ' -f2)
 for c in $claims; do
   p=$(echo "${c:0:1}" | tr 'A-Z' 'a-z')${c:1}
   grep -qx "example : TxReader.$c := TxReader.$p" scripts/Axioms.lean || fail "$c is not in scripts/Axioms.lean"
@@ -69,8 +69,11 @@ diff tests/example.out "$LOG/example.out" || fail "the example of the README"
 echo "the example of the README is as written there"
 
 step "6. speed"
-node -e '
-  for (const t of JSON.parse(require("fs").readFileSync("tests/transactions.json", "utf8")))
-    if (t.version !== 1) console.log(Buffer.from(t.base64, "base64").toString("hex"))' | $BIN/tx-reader-tests --speed
+for v1 in false true; do
+  if $v1; then echo "version 1:"; else echo "legacy and version 0:"; fi
+  node -e '
+    for (const t of JSON.parse(require("fs").readFileSync("tests/transactions.json", "utf8")))
+      if ((t.version === 1) === (process.argv[1] === "true")) console.log(Buffer.from(t.base64, "base64").toString("hex"))' $v1 | $BIN/tx-reader-tests --speed
+done
 
 step "all checks passed"
