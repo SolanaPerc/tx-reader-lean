@@ -3,6 +3,7 @@ import TxReader.Parse
 import TxReader.Say
 import TxReader.Text
 import TxReader.Input
+import TxReader.Tool
 import TxReader.Example
 import TxReader.Statements
 import TxReader.Proofs.Parse

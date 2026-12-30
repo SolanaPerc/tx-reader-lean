@@ -86,6 +86,13 @@ Every claim is a definition in [`TxReader/Statements.lean`](TxReader/Statements.
 
 The blockhash, and addresses and table entries that no instruction uses, are read but not shown. A version after 1 is refused.
 
+## In a web page
+
+[`web/`](web/README.md) compiles this library to WebAssembly, so that a page can read a pasted transaction in the browser. It is the
+same Lean code as the command line tool: both call `answer` in [`TxReader/Tool.lean`](TxReader/Tool.lean). The proofs are about the Lean
+code; the compiler, the runtime, the WebAssembly build, the browser and the page are not proved. `bash web/build.sh` builds it, and
+`node web/check.mjs` compares it with the native code on all inputs of the tests.
+
 ## Check it
 
 ```

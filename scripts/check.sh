@@ -61,7 +61,8 @@ echo "leanchecker accepts all $(git ls-files "TxReader.lean" "TxReader/*.lean" |
 
 step "5. tests"
 [ -d tests/node_modules ] || (cd tests && npm ci --ignore-scripts --no-audit --no-fund > "../$LOG/npm.log" 2>&1) || fail "npm ci, see $LOG/npm.log"
-node tests/compare.mjs $BIN/tx-reader-tests $BIN/tx-reader 2>&1 | tee "$LOG/compare.log" || fail "tests/compare.mjs"
+rm -f "$LOG/inputs"
+node tests/compare.mjs $BIN/tx-reader-tests $BIN/tx-reader "$LOG/inputs" 2>&1 | tee "$LOG/compare.log" || fail "tests/compare.mjs"
 status=0
 $BIN/tx-reader < tests/example.txt > "$LOG/example.out" || status=$?
 [ $status = 3 ] || fail "the example ended with $status instead of 3"

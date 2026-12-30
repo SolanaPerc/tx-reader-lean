@@ -16,3 +16,8 @@ root = "Main"
 name = "tx-reader-tests"
 root = "Batch"
 srcDir = "tests"
+
+# For the web page only, see web/README.md: `TxReader.answer` as one string. web/build.sh compiles it to WebAssembly.
+[[lean_lib]]
+name = "WebReader"
+srcDir = "web"

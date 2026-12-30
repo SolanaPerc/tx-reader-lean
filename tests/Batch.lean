@@ -5,6 +5,7 @@ For the tests. Reads one transaction in hex per line, each line with its line en
 
 * `--fields`: `refused PROBLEM`, or every field that was read, in a fixed order, to be compared with another reader;
 * `--text`: `refused PROBLEM`, or the lines of the screen, separated by tabs;
+* `--tool`: what the command line tool prints and how it ends. Here a line is `t` or, for a message alone, `m`, and then the text;
 * `--speed`: reads all of them many times and prints how long one takes.
 -/
 
@@ -30,7 +31,7 @@ def fields (t : Transaction) : String :=
     list (m.lookups.map fun l => s!"{hex l.table}:{hex l.writable}:{hex l.readOnly}"),
     list ((accounts m).map fun a => flag a.signs ++ flag a.writable)]
 
-def answer (render : Transaction → String) (line : String) : String :=
+def answerWith (render : Transaction → String) (line : String) : String :=
   match fromHex line.toList with
   | none => "not hex"
   | some b => match parseTransaction b with
@@ -56,11 +57,15 @@ def main (args : List String) : IO UInt32 := do
   let input ← IO.getStdin
   let lines := (← input.readToEnd).splitOn "\n" |>.dropLast
   match args with
-  | ["--fields"] => for l in lines do IO.println (answer fields l)
-  | ["--text"] => for l in lines do IO.println (answer (fun t => "\t".intercalate (say t.message).text) l)
+  | ["--fields"] => for l in lines do IO.println (answerWith fields l)
+  | ["--text"] => for l in lines do IO.println (answerWith (fun t => "\t".intercalate (say t.message).text) l)
+  | ["--tool"] =>
+    for l in lines do
+      let (out, err, status) := (answer (l.startsWith "m") .seen (String.ofList (l.toList.drop 1))).printed "usage"
+      IO.print s!"{out}{err}status {status}\n"
   | ["--speed"] =>
     let inputs := (lines.filterMap fun l => fromHex l.toList).toArray
     time "parse" parseOnce inputs 200
     time "parse, say and text" sayOnce inputs 50
-  | _ => IO.eprintln "usage: --fields | --text | --speed"; return 2
+  | _ => IO.eprintln "usage: --fields | --text | --tool | --speed"; return 2
   return 0
