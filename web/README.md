@@ -35,7 +35,8 @@ changed. There are no threads, so the page needs no special headers, and no GMP:
 processes and sockets are not linked. The content policy `script-src 'self' 'wasm-unsafe-eval'` is enough.
 
 Two builds give the same bytes; the hashes are in `web/dist/SHA256SUMS`. `reader.mjs` holds the hash of its `reader.wasm`, and the
-browser refuses another one. So copy both files together, and do not change either.
+browser refuses another one. So copy both files together, and do not change either. The hash is also in the address that
+`reader.mjs` asks for (`reader.wasm?sha256-...`), so that a browser does not take an older `reader.wasm` out of its memory.
 
 ## Check it
 
@@ -45,7 +46,7 @@ node web/check.mjs
 node web/browser.mjs PATH-TO-playwright
 ```
 
-`check.mjs` compares the whole text and the way it ends with the native code, for all 37005 inputs of the tests in hex, in base64 and
-as a message alone, and for about 11000 more: 3000 transfers with random numbers, white space, text that is neither, the largest
+`check.mjs` compares the whole text and the way it ends with the native code, for all 37053 inputs of the tests in hex, in base64 and
+as a message alone, and for about 13000 more: 3000 transfers with random numbers, white space, text that is neither, the largest
 size. It also checks that memory does not grow, that a Lean panic or a full stack is an error and never an answer, and that it
 notices when one letter in the engine is changed. `browser.mjs` opens `web/dist` in Chromium under the content policy above.

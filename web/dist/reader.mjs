@@ -12,13 +12,14 @@
 // `read` throws if the engine stops with an error. The next call then starts with a fresh one.
 
 /** SHA-256 of reader.wasm. The browser refuses another file. web/build.sh fills it in. */
-export const wasmHash = "sha256-st9Yp2awDUFx1DwjZhKCGVpC2O6Oe0RxPaXSK4ywP7o=";
+export const wasmHash = "sha256-jv8gW4xK3KnlJ8FG9LjVkBxgcbr+2xfhT6WoX4kWJAA=";
 
 // Memory of WebAssembly never shrinks. Above this size the engine is replaced after the answer.
 const largest = 64 * 1024 * 1024;
 
 async function load() {
-  const response = await fetch(new URL("./reader.wasm", import.meta.url), { integrity: wasmHash });
+  // The hash in the address: a browser that kept an older reader.wasm does not take it for this one.
+  const response = await fetch(new URL(`./reader.wasm?${encodeURIComponent(wasmHash)}`, import.meta.url), { integrity: wasmHash });
   if (!response.ok) throw new Error(`reader.wasm: ${response.status}`);
   return WebAssembly.compile(await response.arrayBuffer());
 }

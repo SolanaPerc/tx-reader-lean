@@ -143,10 +143,19 @@ def heapSizeText : Option UInt32 → String
   | none => "Working memory: not set, so 32768 bytes"
   | some bytes => s!"Working memory: {bytes} bytes"
 
-/-- One line for each setting, also for one that the message does not set. -/
-def Version.settings : Version → List String
-  | .legacy => []
-  | .v0 => []
+/-- The priority fee of a legacy or version 0 transaction, in SOL and not only as a price. -/
+def PriorityFee.text : PriorityFee → String
+  | .notSet => priorityFeeText none
+  | .atMost lamports true => s!"Priority fee: at most {decimal lamports 9} SOL ({lamports} lamports), the price times the compute units that it may use"
+  | .atMost lamports false =>
+    s!"Priority fee: at most {decimal lamports 9} SOL ({lamports} lamports), the price times {mostUnits} compute units, because no limit is set"
+  | .notKnown => "Priority fee: NOT KNOWN, because an instruction of the compute budget program is not understood"
+
+/-- One line for each setting of version 1, also for one that the message does not set. Before version 1 there is only the priority
+fee, and it follows from the instructions. -/
+def Version.settings (lines : List TxReader.Line) : Version → List String
+  | .legacy => [(TxReader.priorityFee lines).text]
+  | .v0 => [(TxReader.priorityFee lines).text]
   | .v1 c => [priorityFeeText c.priorityFee, computeUnitText c.computeUnitLimit, loadedDataText c.loadedDataLimit,
       heapSizeText c.heapSize]
 
@@ -156,7 +165,7 @@ def Screen.head (s : Screen) : List String :=
     :: s!"Instructions: {s.lines.length}"
     :: s.signers.map (fun a => "Signer: " ++ a.text)
     ++ (s.payer.toList.map fun a => "Fee paid by: " ++ a.place.text)
-    ++ s.version.settings
+    ++ s.version.settings s.lines
 
 def Screen.text (s : Screen) : List String := s.head ++ (s.lines.mapIdx (numbered s.version)).flatten
 
@@ -177,5 +186,6 @@ def Problem.text : Problem → String
   | .programIndex => "an instruction's program is missing, comes from a table or is the fee payer"
   | .accountIndex => "an instruction names an account that does not exist"
   | .signatureCount => "the number of signatures is not the number of signers"
+  | .twoReadings => "these bytes can be read in two ways, as a whole transaction and as a message alone, and the two are not the same"
 
 end TxReader

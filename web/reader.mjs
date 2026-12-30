@@ -18,7 +18,8 @@ export const wasmHash = "sha256-@WASM_HASH@";
 const largest = 64 * 1024 * 1024;
 
 async function load() {
-  const response = await fetch(new URL("./reader.wasm", import.meta.url), { integrity: wasmHash });
+  // The hash in the address: a browser that kept an older reader.wasm does not take it for this one.
+  const response = await fetch(new URL(`./reader.wasm?${encodeURIComponent(wasmHash)}`, import.meta.url), { integrity: wasmHash });
   if (!response.ok) throw new Error(`reader.wasm: ${response.status}`);
   return WebAssembly.compile(await response.arrayBuffer());
 }

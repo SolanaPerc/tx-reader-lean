@@ -47,6 +47,8 @@ inductive Problem where
   | accountIndex
   /-- The number of signatures is not the number of signers. -/
   | signatureCount
+  /-- The bytes are a whole transaction and also a message, another one. Not said by the readers here but by `answer`. -/
+  | twoReadings
 deriving DecidableEq, Repr
 
 abbrev Reader (α : Type) := Bytes → Except Problem (α × Bytes)

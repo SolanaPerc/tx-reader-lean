@@ -308,6 +308,50 @@ def sayInstruction (all : List Account) (ix : Instruction) : Line :=
   | some a => .understood a
   | none => .notUnderstood (reason program named) program named ix.data
 
+/-! ## The priority fee before version 1 -/
+
+/-- What the instructions of the compute budget program make a legacy or version 0 transaction cost, on top of the fixed fee for each
+signature. In version 1 a setting says it. -/
+inductive PriorityFee where
+  /-- No price is set. -/
+  | notSet
+  /-- Never more than this. Without a limit of compute units (`limited = false`) the network chooses one, and this is the fee for
+  the largest it gives. -/
+  | atMost (lamports : Nat) (limited : Bool)
+  /-- An instruction of the compute budget program is not understood, and it may set the price. -/
+  | notKnown
+deriving DecidableEq, Repr
+
+/-- The network [never gives more compute units](https://github.com/anza-xyz/agave/blob/3e2d2a39374b71f33cffdc3f4217edda50b5e43a/runtime-transaction/src/transaction_meta.rs)
+than this to a transaction, whatever limit it sets. -/
+def mostUnits : Nat := 1400000
+
+def Line.price? : Line → Option Nat
+  | .understood (.computeUnitPrice price) => some price.toNat
+  | _ => none
+
+def Line.limit? : Line → Option Nat
+  | .understood (.computeUnitLimit units) => some units.toNat
+  | _ => none
+
+/-- An instruction of the compute budget program that is not understood. The network ignores needless bytes at its end, so it may well
+set a price. -/
+def Line.hidesFee : Line → Bool
+  | .understood _ => false
+  | .notUnderstood _ program _ _ => program.place = .listed computeBudgetProgram
+
+def largest (l : List Nat) : Nat := l.foldr max 0
+
+/-- The price times the compute units, in lamports, rounded up as the network does. It refuses a transaction that sets the price
+or the limit twice; the largest is taken here. -/
+def priorityFee (lines : List Line) : PriorityFee :=
+  if lines.any (·.hidesFee) then .notKnown else
+  let prices := lines.filterMap (·.price?)
+  let limits := lines.filterMap (·.limit?)
+  if prices = [] then .notSet else
+  let units := if limits = [] then mostUnits else min (largest limits) mostUnits
+  .atMost ((largest prices * units + 999999) / 1000000) (limits ≠ [])
+
 /-- What the device shows. -/
 structure Screen where
   /-- With the settings of the message, if it is one of version 1. -/

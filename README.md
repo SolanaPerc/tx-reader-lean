@@ -13,6 +13,7 @@ WARNING: this transaction does something that is NOT UNDERSTOOD here
 Instructions: 3
 Signer: LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof (signs, may be changed)
 Fee paid by: LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof
+Priority fee: not set, so 0
 1. Set the limit of compute units to 30000
 2. Send 1.5 SOL (1500000000 lamports) from LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof to 3qmDhMa92nYu2w1bq51vMKQEwdW7FKo9JjWEEbsyJVYa
 3. NOT UNDERSTOOD (unknown program): program MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr, accounts: 1, bytes of data: 5
@@ -27,6 +28,16 @@ In Lean: `parse`, `parseTransaction`, `serialize`, `say`. All of them end on eve
 SPL Token and Token-2022; the compute budget; the creation of associated token accounts. Everything else gets a "NOT UNDERSTOOD"
 line with the program, all accounts and all data. So does an instruction with an account from a look-up table, because the message
 does not contain that address, and one with even one byte or one account more than its usual form.
+
+**The priority fee is shown in SOL**, also for legacy and version 0, where the instructions only set a price and a limit:
+
+```
+Priority fee: at most 0.000176175 SOL (176175 lamports), the price times the compute units that it may use
+```
+
+**Bytes that can be read in two ways are refused.** A message can be built so that its own bytes are also a whole transaction with
+another, harmless message inside. A wallet would sign the one, and a reader would show the other. The tool answers only if one reading
+is possible, or if `--message` says which one is meant.
 
 **A message of version 1 also has settings**: the priority fee, the limits of compute units and of loaded data, and the working
 memory. Each has its own line, also when it is not set. A setting that the library does not know is refused, not skipped. In
@@ -59,7 +70,10 @@ Every claim is a definition in [`TxReader/Statements.lean`](TxReader/Statements.
   The text starts with the warning exactly if some instruction is not understood (`SummaryHonest`, `TextHonest`). Two different
   addresses never have the same text (`AddressesDiffer`), and the five programs have their known addresses (`ProgramsNamed`).
   `WholeText` says what the text consists of, with all four settings of version 1, and `SignersShown` that every signer is in it.
-  Compute budget actions in version 1 are marked as setting nothing (`IgnoredMarked`).
+  Compute budget actions in version 1 are marked as setting nothing (`IgnoredMarked`). Before version 1 the price times the compute
+  units is never more than the priority fee in the text, and the fee is "not known" exactly if an instruction of the compute budget
+  program is not understood (`FeeBound`).
+* **e. An answer has one reading.** If the tool shows a whole transaction, the same bytes are not also a message (`OneReading`).
 * **Real transactions, from the bytes to the screen.** For one transaction of version 0 and one of version 1 from mainnet the
   kernel computes the whole text (`RealTransaction`, `RealTransactionV1`). They are well formed, so the claims above are not
   about an empty set.
@@ -74,15 +88,16 @@ Every claim is a definition in [`TxReader/Statements.lean`](TxReader/Statements.
   with a node's reading in the tests. Other programs are not understood. A Token-2022 mint can take a fee from a transfer (the
   line says so) or call another program, and a wallet may show its amounts in another scale. "May be changed" is what the message
   asks for; the network treats some addresses as read-only anyway.
-* **That a transaction is a good idea.** "Understood" means that you see what you sign. The total fee is not computed: the lines show
-  the limit and the price of compute units (in version 1 the priority fee itself), and a high price can cost a lot.
+* **That a transaction is a good idea.** "Understood" means that you see what you sign. The priority fee can be large:
+  look at its line. The fixed fee for each signature is not shown.
 * **That the network will accept it.** The rules for one message are the network's (links in `Message.lean`), but the network also
   refuses more than 64 instructions, more than 255 accounts in one instruction, more accounts than it locks at once, and an
   address from a table that is in the list a second time. In version 1 it also refuses more than 12 signatures and a working
   memory that is not 32 to 256 whole KiB.
 * **What the network does with the settings.** That a limit which is not set counts as 0, and that the compute budget program
   sets nothing in version 1, is written into the library from [the network's code](https://github.com/anza-xyz/agave/blob/3e2d2a39374b71f33cffdc3f4217edda50b5e43a/runtime-transaction/src/transaction_meta.rs).
-  A limit above the network's own largest one counts as that one; the line shows what the message asks for.
+  A limit above the network's own largest one counts as that one; the line shows what the message asks for. That largest one, 1400000
+  compute units, and the way the priority fee is computed from price and limit are from the same code.
 
 The blockhash, and addresses and table entries that no instruction uses, are read but not shown. A version after 1 is refused.
 
@@ -115,18 +130,19 @@ runs the tests:
   refused here, again each for a reason that the test finds: Kit takes unknown settings, bytes left over, positions that do not
   exist, more than 4096 bytes and more. No input is read here and refused by Kit. (Each variant goes to the
   library for the version that it begins like: 59 of the 17600 to Kit, 980 of these to web3.js.)
-* 97 transactions made by hand: every action, forms that are almost one, one with every kind of account, and version 1 with each
-  set of settings.
+* 105 transactions made by hand: every action, forms that are almost one, one with every kind of account, priority fees of all kinds,
+  and version 1 with each set of settings.
+* 40 messages whose bytes are also a whole transaction: all refused, and with `--message` read as what is signed.
 
 For all but the broken variants, the whole text is compared, line by line.
 
 The transactions are in `tests/transactions.json`; `tests/record.mjs` and `tests/record-v1.mjs` recorded them.
 
-With Rust, `bash scripts/check-network.sh` gives all these inputs, 37005, to the network's own two readers as well: the one of the
+With Rust, `bash scripts/check-network.sh` gives all these inputs, 37053, to the network's own two readers as well: the one of the
 validator, `agave-transaction-view`, and the one of `solana-sdk`. Everything that is read here is read by both, and with the same
 fields by `solana-sdk` (without look-ups and roles). Everything that is refused here is refused by both, except an address listed
 twice and a transaction that is too long, which the network checks in a later step.
 
 **Speed**, compiled, on one core of a desktop computer: about 16 microseconds to read a transaction of 716 bytes (the average of the
 44), about 0.4 milliseconds with all its text. For version 1 it is about 40 microseconds and half a millisecond, for 1514 bytes. The
-slowest input we made, 4096 bytes of version 1 that name 3900 accounts, takes 31 milliseconds with its text.
+slowest input we made, 4096 bytes of version 1 that name about 3900 accounts, takes 31 milliseconds with its text.

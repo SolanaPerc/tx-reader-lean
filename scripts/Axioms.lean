@@ -54,3 +54,7 @@ example : TxReader.RealTransactionV1 := TxReader.realTransactionV1
 #print axioms TxReader.realTransactionV1
 example : TxReader.SignersShown := TxReader.signersShown
 #print axioms TxReader.signersShown
+example : TxReader.FeeBound := TxReader.feeBound
+#print axioms TxReader.feeBound
+example : TxReader.OneReading := TxReader.oneReading
+#print axioms TxReader.oneReading

@@ -33,7 +33,7 @@ lake build WebReader > "$OUT/lake.log" 2>&1 || { tail -n 40 "$OUT/lake.log"; fai
 export EM_CONFIG=$EMSDK/.emscripten EM_CACHE=$PWD/$OUT/cache EMCC_CORES=8 LC_ALL=C TZ=UTC
 node web/build.mjs "$LEAN" "$SOURCE" "$EMSDK" "$OUT"
 
-cp "$OUT/reader.wasm" web/dist/reader.wasm
+install -m 644 "$OUT/reader.wasm" web/dist/reader.wasm
 HASH=$(openssl dgst -sha256 -binary web/dist/reader.wasm | base64)
 sed "s|@WASM_HASH@|$HASH|" web/reader.mjs > web/dist/reader.mjs
 (cd web/dist && sha256sum reader.mjs reader.wasm > SHA256SUMS && cat SHA256SUMS)

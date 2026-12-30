@@ -1,6 +1,7 @@
 import TxReader.Parse
 import TxReader.Say
 import TxReader.Text
+import TxReader.Tool
 import TxReader.Example
 
 /-!
@@ -8,7 +9,7 @@ import TxReader.Example
 
 What is proved, all in one place. Each `def ... : Prop` below is a claim; the proofs are in `TxReader/Proofs/`, under the
 same names with a small first letter. To judge the library, read this file and the definitions it uses
-(`Message.lean`, `Say.lean`, `Text.lean`, and the readers in `Parse.lean` only if you want to see how they work).
+(`Message.lean`, `Say.lean`, `Text.lean`, `Tool.lean`, and the readers in `Parse.lean` only if you want to see how they work).
 -/
 
 set_option autoImplicit false
@@ -185,18 +186,36 @@ def TextHonest : Prop := ∀ m : Message,
   ∀ (i : Nat) (line : Line), (say m).lines[i]? = some line → ∃ before after, (say m).text = before ++ numbered m.version i line ++ after
 
 /-- **d. The whole text**, and there is nothing else in it: whether everything was understood, the number of instructions, the
-signers, the fee payer, in version 1 one line for each of the four settings (also for one that is not set), and the text of each
-line in order. -/
+signers, the fee payer, the priority fee, in version 1 with one line for each of the other three settings (also for one that is not
+set), and the text of each line in order. -/
 def WholeText : Prop := ∀ m : Message, (say m).text =
   [if (say m).allUnderstood then allClear else warning, s!"Instructions: {(say m).lines.length}"]
     ++ (say m).signers.map (fun a => "Signer: " ++ a.text)
     ++ (say m).payer.toList.map (fun a => "Fee paid by: " ++ a.place.text)
     ++ (match m.version with
-        | .legacy => []
-        | .v0 => []
+        | .legacy => [(priorityFee (say m).lines).text]
+        | .v0 => [(priorityFee (say m).lines).text]
         | .v1 c => [priorityFeeText c.priorityFee, computeUnitText c.computeUnitLimit, loadedDataText c.loadedDataLimit,
             heapSizeText c.heapSize])
     ++ ((say m).lines.mapIdx (numbered m.version)).flatten
+
+/-- **d. The priority fee is not more than shown** (legacy and version 0).
+
+* It is "not known" exactly if some instruction of the compute budget program is not understood.
+* If it is "not set", no line sets a price.
+* If it is "at most `n` lamports", then for every price in the lines, and for every number of compute units that the network can take
+  from it (`mostUnits` or less, and not more than the limit if one is set), the price times the units is at most `n` lamports; a
+  price is in millionths of a lamport. -/
+def FeeBound : Prop := ∀ m : Message,
+  let lines := (say m).lines
+  (priorityFee lines = .notKnown ↔ ∃ why program named data,
+    Line.notUnderstood why program named data ∈ lines ∧ program.place = .listed computeBudgetProgram) ∧
+  (priorityFee lines = .notSet → ∀ price, Line.understood (.computeUnitPrice price) ∉ lines) ∧
+  ∀ n limited, priorityFee lines = .atMost n limited →
+    (limited = true ↔ ∃ limit, Line.understood (.computeUnitLimit limit) ∈ lines) ∧
+    ∀ price units, Line.understood (.computeUnitPrice price) ∈ lines → units ≤ mostUnits →
+      (limited = true → ∃ limit, Line.understood (.computeUnitLimit limit) ∈ lines ∧ units ≤ limit.toNat) →
+      price.toNat * units ≤ n * 1000000
 
 /-- **d. An action that sets nothing is marked.** The text of an understood action is its number and its own text. Exactly for an
 action of the compute budget program in a version 1 message, `ignoredText` follows. (An instruction of that program that is not
@@ -216,6 +235,20 @@ def ProgramsNamed : Prop :=
   address token2022Program = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" ∧
   address associatedTokenProgram = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 
+/-! ## What the tool and the web page answer -/
+
+/-- **e. An answer has one reading.** `answer` is what the command line tool prints and what the web page shows. If it shows a whole
+transaction, then the bytes in the text are that transaction, the lines are its text, and the same bytes are not a message as well: a
+message that also looks like a harmless transaction is never shown as that. If it was asked for a message alone, the bytes are that
+message. -/
+def OneReading : Prop := ∀ (form : Form) (raw title : String) (understood : Bool) (lines : List String),
+  (answer false form raw = .read title understood lines → ∃ text b t,
+    stripped raw = some text ∧ decode form text = some b ∧ parseTransaction b = .ok t ∧ (∀ m, parse b ≠ .ok m) ∧
+    understood = (say t.message).allUnderstood ∧ lines = (say t.message).text) ∧
+  (answer true form raw = .read title understood lines → ∃ text b m,
+    stripped raw = some text ∧ decode form text = some b ∧ parse b = .ok m ∧
+    understood = (say m).allUnderstood ∧ lines = (say m).text)
+
 /-! ## A real transaction -/
 
 /-- **From the bytes to the screen.** A transaction from mainnet (`Example.lean`) is read, so it is well formed, and this is its
@@ -226,6 +259,7 @@ def RealTransaction : Prop := ∃ t : Transaction, parseTransaction realBytes = 
     "Instructions: 3",
     "Signer: 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (signs, may be changed)",
     "Fee paid by: 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N",
+    "Priority fee: not set, so 0",
     "1. Send 0.005 SOL (5000000 lamports) from 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N to 9CZMaN9hUZR2j8kw5WcTrzgezu1XNXUZSCy4UfZJRbe6",
     "2. Create token account GHH1AHwzsJmB2Av8iMU61va4pF75LkW5PsPvjUHTevoD of 9CZMaN9hUZR2j8kw5WcTrzgezu1XNXUZSCy4UfZJRbe6 for token A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS if it does not exist, paid by 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (SPL Token)",
     "3. Send 0.00006871 of token A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS (6871 units, 8 decimals) from token account 5N5mNV2TUaZcsxkQp6vLnwgUayL7dSxwSKjN8SXxWM1U to token account GHH1AHwzsJmB2Av8iMU61va4pF75LkW5PsPvjUHTevoD, by authority of 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (SPL Token)"]

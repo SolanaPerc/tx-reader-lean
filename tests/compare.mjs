@@ -304,7 +304,25 @@ const settingLines = ({ priorityFee: fee, computeUnitLimit: units, loadedAccount
   heap === null ? "Working memory: not set, so 32768 bytes" : `Working memory: ${heap} bytes`,
 ];
 
-const kinds = {};
+// The priority fee before version 1, as the network computes it: price times limit, in millionths of a lamport, rounded up. The
+// limit counts as 1400000 if it is larger or missing. `lines` are the expected lines, null for "not understood".
+function feeLine(t, instructions, lines) {
+  let price = null, limit = null, open = false;
+  instructions.forEach((r, i) => {
+    if (r.program !== BUDGET) return;
+    if (lines[i] === null) return (open = true);
+    const x = new TransactionInstruction({ programId: new PublicKey(BUDGET), keys: [], data: Buffer.from(t.instructions[i].data) });
+    const larger = (a, b) => (a === null || BigInt(b) > a ? BigInt(b) : a);
+    if (x.data[0] === 3) price = larger(price, ComputeBudgetInstruction.decodeSetComputeUnitPrice(x).microLamports);
+    if (x.data[0] === 2) limit = larger(limit, ComputeBudgetInstruction.decodeSetComputeUnitLimit(x).units);
+  });
+  if (open) return "Priority fee: NOT KNOWN, because an instruction of the compute budget program is not understood";
+  if (price === null) return "Priority fee: not set, so 0";
+  const units = limit === null || limit > 1400000n ? 1400000n : limit, micro = price * units, fee = micro / 1000000n + (micro % 1000000n ? 1n : 0n);
+  return `Priority fee: at most ${decimal(fee, 9)} SOL (${fee} lamports), the price times ${limit === null ? "1400000 compute units, because no limit is set" : "the compute units that it may use"}`;
+}
+
+const kinds = {}, fees = {};
 let understood = 0, open = 0;
 // The whole text has to be the same, line by line: also who signs, what may be changed, and the entries of tables.
 // `config` is how the node read the settings of version 1.
@@ -316,12 +334,13 @@ function compareText(bytes, instructions, text, name, config) {
     const roles = [t.roles[i][0] === "1" ? "signs" : "", t.roles[i][1] === "1" ? "may be changed" : ""].filter((r) => r);
     return places[i] + (roles.length ? ` (${roles.join(", ")})` : "");
   };
-  const lines = [];
+  const lines = [], wants = [];
   let all = true;
   instructions.forEach((r, i) => {
     const { accounts, data } = t.instructions[i];
     const fromTable = accounts.some((a) => a >= t.keys.length);
     const want = fromTable ? null : expected(r, accounts, data);
+    wants.push(want);
     if (want !== null) {
       understood++;
       const kind = want.split(" ").slice(0, 3).join(" ").replace(/ [\d.]+ ?.*/, "").replace(/ \w{32,}.*/, "") + (names[r.program] ? ` (${names[r.program]})` : "");
@@ -337,7 +356,8 @@ function compareText(bytes, instructions, text, name, config) {
   });
   lines.unshift(all ? "Every instruction was understood" : "WARNING: this transaction does something that is NOT UNDERSTOOD here",
     `Instructions: ${instructions.length}`, ...t.keys.slice(0, t.header[0]).map((_, i) => "Signer: " + account(i)), `Fee paid by: ${key(t.keys[0])}`,
-    ...(t.version === "v1" ? settingLines(config) : []));
+    ...(t.version === "v1" ? settingLines(config) : [feeLine(t, instructions, wants)]));
+  if (t.version !== "v1") { const kind = lines.find((l) => l.startsWith("Priority fee")).match(/not set|NOT KNOWN|no limit is set|may use/)[0]; fees[kind] = (fees[kind] ?? 0) + 1; }
   const got = text.split("\t"), at = lines.findIndex((l, i) => l !== got[i]);
   if (at >= 0) fail(`${name}, line ${at}: want "${lines[at]}", got "${got[at]}"`);
   else if (got.length !== lines.length) fail(`${name}: ${got.length} lines instead of ${lines.length}`);
@@ -483,6 +503,13 @@ for (const p of Object.keys(names)) {
     [[1, 0], [6, 0, 1, ...keyAt(4).slice(1)]], [[1, 2, 0], []], [[1, 2, 0], [5]]]) make(p, accounts, data, {});
 }
 for (const data of [[1, ...le(65536, 4)], [2, ...le(200000, 4)], [3, ...le(big, 8)], [4, ...le(1000000, 4)], [5, 0, 0, 0, 0], [2, 1, 2, 3], []]) make(BUDGET, [], data, {});
+// The priority fee from several instructions: rounded up, with a limit above the largest, one that empties a wallet, both set twice, and
+// with an instruction that is not understood beside the price.
+const [limitOf, priceOf] = [(v) => [2, ...le(v, 4)], (v) => [3, ...le(v, 8)]];
+for (const datas of [[limitOf(1), priceOf(1)], [limitOf(200000), priceOf(5)], [priceOf(5000), limitOf(35235)], [limitOf(1400000), priceOf("1000000000000")], [limitOf(4294967295), priceOf(big)],
+  [limitOf(0), priceOf(big)], [limitOf(100), limitOf(300000), priceOf(7), priceOf(1000003)], [limitOf(300000), priceOf(1), [...priceOf("1000000000000"), 0]]])
+  made.push({ bytes: write({ version: "legacy", signatures: [Array(64).fill(7)], header: [1, 0, 1], keys: [keyAt(0), [...new PublicKey(BUDGET).toBytes()]], blockhash: keyAt(99),
+    instructions: datas.map((data) => ({ program: 1, accounts: [], data })), lookups: [] }).bytes, instructions: datas.map(() => ({ program: BUDGET })) });
 // Two signers, one of them read-only, and accounts from two tables: every role once.
 made.push({ bytes: write({ version: "v0", signatures: [Array(64).fill(7), Array(64).fill(8)], header: [2, 1, 1], keys: [0, 1, 2, 3].map(keyAt), blockhash: keyAt(99),
   instructions: [{ program: 3, accounts: [0, 1, 2, 3, 4, 5, 6, 7], data: [1, 254] }],
@@ -503,6 +530,37 @@ for (let mask = 0; mask < 16; mask++)
   }
 compare("instructions made by hand", made.map((m) => m.bytes));
 ask("--text", made.map((m) => m.bytes)).forEach((text, i) => compareText(made[i].bytes, made[i].instructions, text, `made by hand ${i}`, made[i].config));
+
+console.log(`the line with the priority fee before version 1, all as computed here: ${Object.entries(fees).map(([k, n]) => `${k} ${n}`).join("; ")}`);
+if (Object.keys(fees).length !== 4) fail("not every form of the priority fee was seen");
+
+// ---- 5. a message that is also a whole transaction ----
+
+// A wallet signs the outer message: 1000 SOL to `thief`. Its own bytes are also "one signature and a message" that sends a little to
+// somebody else: the first 64 bytes after the 1 count as the signature, and the inner message ends in the data of the last
+// instruction. The tool must not show the inner one. With --message it shows what is signed.
+const double = Array.from({ length: 40 }, (_, i) => {
+  const some = (n) => Array.from({ length: n }, () => random(256)), v0 = i % 2, at = 65 + v0, me = some(32), friend = some(32), thief = some(32), zeros = Array(32).fill(0);
+  const send = (program, to, lamports) => [program, 2, 0, to, 12, 2, 0, 0, 0, ...le(lamports, 8)];
+  const inner = [1, ...send(2, 1, 1 + random(20000000)), ...(v0 ? [0] : [])], middle = some(160); // the addresses 1 to 5, bytes 36 to 195
+  middle.splice(65 - 36, 4 + v0 + 96, ...(v0 ? [128] : []), 1, 0, 1, 0, ...me, ...friend, ...zeros);
+  const head = [1, 0, 2, 9, ...me, ...middle, ...thief, ...zeros, ...some(32), ...some(32), 2, ...send(7, 6, 1000000000000 + random(1000)), 8, 0];
+  for (let keys = 4 + random(4); ; keys++) { // the inner message has as many addresses as it takes to end inside the data
+    const start = head.length + 2, fill = at + 4 + 32 * keys + 32 - start, size = fill + inner.length;
+    if (fill < 32 || size < 128) continue;
+    head[at + 3] = keys;
+    return { bytes: Buffer.from([...head, (size & 127) | 128, size >> 7, ...some(fill), ...inner]), to: new PublicKey(Uint8Array.from(thief)).toBase58(), friend: new PublicKey(Uint8Array.from(friend)).toBase58() };
+  }
+});
+compare("messages that are also a whole transaction", double.map((d) => d.bytes)); // its own reader reads the inner one
+double.forEach(({ bytes, to, friend }, i) => {
+  const outer = Message.from(bytes);
+  if (!outer.serialize().equals(bytes) || !readWeb3(bytes)) fail(`no real double reading: ${hex(bytes)}`);
+  const whole = spawnSync(tool, [hex(bytes)], { encoding: "utf8" }), alone = spawnSync(tool, ["--message", hex(bytes)], { encoding: "utf8" });
+  if (whole.status !== 1 || !whole.stdout.startsWith("REFUSED: these bytes can be read in two ways") || whole.stdout.includes(friend)) fail(`a double reading was answered, ${i}: ${whole.stdout.slice(0, 200)}`);
+  if (alone.status !== 3 || !new RegExp(`^1\\. Send 1000\\.?\\d* SOL .* to ${to}$`, "m").test(alone.stdout) || alone.stdout.includes(friend + "\n1")) fail(`the message alone, ${i}: ${alone.stdout.slice(0, 200)}`);
+});
+console.log(`${double.length} of them refused by the tool, and read as the message that is signed with --message`);
 
 console.log(failures ? `${failures} FAILURES` : "no differences left unexplained");
 process.exit(failures ? 1 : 0);

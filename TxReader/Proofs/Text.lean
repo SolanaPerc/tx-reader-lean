@@ -3,7 +3,7 @@ import TxReader.Proofs.Say
 /-!
 # TxReader.Proofs.Text
 
-The first line of the text, the whole text, and the text of addresses.
+The first line of the text, the whole text, the priority fee, the answer of the tool, and the text of addresses.
 -/
 
 set_option autoImplicit false
@@ -40,6 +40,122 @@ theorem ignoredMarked : IgnoredMarked := by
   intro m i a _
   refine ⟨rfl, ?_⟩
   cases hv : m.version <;> simp [Action.ignored]
+
+/-! ## The priority fee -/
+
+theorem le_largest (l : List Nat) (x : Nat) (h : x ∈ l) : x ≤ largest l := by
+  induction l with
+  | nil => simp at h
+  | cons y l ih =>
+    simp only [largest, List.foldr_cons] at ih ⊢
+    rcases List.mem_cons.1 h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
+
+theorem mem_prices (lines : List Line) (p : Nat) :
+    p ∈ lines.filterMap (·.price?) ↔ ∃ price, Line.understood (.computeUnitPrice price) ∈ lines ∧ price.toNat = p := by
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨line, h, e⟩
+    unfold Line.price? at e
+    split at e
+    · exact ⟨_, h, by simpa using e⟩
+    · simp at e
+  · rintro ⟨price, h, e⟩; exact ⟨_, h, by simp [Line.price?, e]⟩
+
+theorem mem_limits (lines : List Line) (u : Nat) :
+    u ∈ lines.filterMap (·.limit?) ↔ ∃ limit, Line.understood (.computeUnitLimit limit) ∈ lines ∧ limit.toNat = u := by
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨line, h, e⟩
+    unfold Line.limit? at e
+    split at e
+    · exact ⟨_, h, by simpa using e⟩
+    · simp at e
+  · rintro ⟨limit, h, e⟩; exact ⟨_, h, by simp [Line.limit?, e]⟩
+
+theorem any_hidesFee (lines : List Line) : lines.any (·.hidesFee) = true ↔ ∃ why program named data,
+    Line.notUnderstood why program named data ∈ lines ∧ program.place = .listed computeBudgetProgram := by
+  rw [List.any_eq_true]
+  constructor
+  · rintro ⟨line, h, e⟩
+    cases line with
+    | understood a => simp [Line.hidesFee] at e
+    | notUnderstood why program named data => exact ⟨why, program, named, data, h, by simpa [Line.hidesFee] using e⟩
+  · rintro ⟨why, program, named, data, h, e⟩; exact ⟨_, h, by simp [Line.hidesFee, e]⟩
+
+theorem feeBound : FeeBound := by
+  intro m lines
+  have hp := mem_prices lines
+  have hl := mem_limits lines
+  have hh := any_hidesFee lines
+  simp only [priorityFee]
+  generalize lines.filterMap (·.price?) = prices at hp ⊢
+  generalize lines.filterMap (·.limit?) = limits at hl ⊢
+  split
+  · rename_i h; exact ⟨by simpa using hh.1 h, by simp, by simp⟩
+  · rename_i h
+    split
+    · rename_i h0
+      refine ⟨by simpa using fun h' => h (hh.2 h'), fun _ price hm => ?_, by simp⟩
+      have := (hp _).2 ⟨price, hm, rfl⟩
+      simp [h0] at this
+    · refine ⟨by simpa using fun h' => h (hh.2 h'), by simp, fun n limited e => ?_⟩
+      simp only [PriorityFee.atMost.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      constructor
+      · constructor
+        · intro hn
+          cases limits with
+          | nil => simp at hn
+          | cons u l => obtain ⟨limit, hm, _⟩ := (hl u).1 (by simp); exact ⟨limit, hm⟩
+        · rintro ⟨limit, hm⟩
+          have := (hl _).2 ⟨limit, hm, rfl⟩
+          simp only [ne_eq, decide_eq_true_eq]
+          rintro rfl; simp at this
+      · intro price units hm hu hb
+        have h1 := le_largest _ _ ((hp _).2 ⟨price, hm, rfl⟩)
+        have h2 : units ≤ if limits = [] then mostUnits else min (largest limits) mostUnits := by
+          split
+          · exact hu
+          · rename_i hne
+            obtain ⟨limit, hm', hle⟩ := hb (by simpa using hne)
+            exact Nat.le_min.2 ⟨Nat.le_trans hle (le_largest _ _ ((hl _).2 ⟨limit, hm', rfl⟩)), hu⟩
+        have := Nat.mul_le_mul h1 h2
+        omega
+
+/-! ## The answer -/
+
+theorem oneReading : OneReading := by
+  intro form raw title understood lines
+  constructor <;> intro h <;> unfold answer at h <;> split at h
+  · simp at h
+  · rename_i text hs
+    split at h
+    · simp at h
+    · simp at h
+    · rename_i b _ hd
+      simp only [Bool.false_eq_true, ite_false] at h
+      split at h
+      · rename_i t ht
+        split at h
+        · simp at h
+        · rename_i p hm
+          simp only [shown, Answer.read.injEq] at h
+          exact ⟨text, b, t, hs, hd, ht, by simp [hm], h.2.1.symm, h.2.2.symm⟩
+      · simp at h
+  · simp at h
+  · rename_i text hs
+    split at h
+    · simp at h
+    · simp at h
+    · rename_i b _ hd
+      simp only [ite_true] at h
+      split at h
+      · rename_i m hm
+        simp only [shown, Answer.read.injEq] at h
+        exact ⟨text, b, m, hs, hd, hm, h.2.1.symm, h.2.2.symm⟩
+      · simp at h
 
 /-! ## Addresses -/
 

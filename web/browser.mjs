@@ -40,7 +40,7 @@ async function test() {
 const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'";
 let head = policy, flip = false;
 const server = http.createServer((req, res) => {
-  const name = req.url.slice(1);
+  const name = req.url.slice(1).split("?")[0];
   const send = (type, body) => res.writeHead(200, { "content-type": type, "content-security-policy": head, "cache-control": "no-store" }).end(body);
   if (name === "") send("text/html", "<!doctype html><title>reader</title><script type=module src=test.mjs></script>");
   else if (name === "test.mjs") send("text/javascript", `${test}\ntest();`);

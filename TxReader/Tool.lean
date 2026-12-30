@@ -58,7 +58,11 @@ def shown (what : String) (size : Nat) (m : Message) : Answer :=
   let screen := say m
   .read (title what size m) screen.allUnderstood screen.text
 
-/-- Reads `raw`: a whole transaction, or with `messageOnly` only its message, the part that is signed. -/
+/-- Reads `raw`: a whole transaction, or with `messageOnly` only its message, the part that is signed.
+
+A message can be built so that its own bytes are also a whole transaction, with another, harmless message inside. A wallet signs the
+one, and the other would be shown here. So bytes that can be read in both ways are refused, unless the caller said that they are a
+message (`OneReading`). -/
 def answer (messageOnly : Bool) (form : Form) (raw : String) : Answer :=
   match stripped raw with
   | none => .refused .tooLong
@@ -73,7 +77,10 @@ def answer (messageOnly : Bool) (form : Form) (raw : String) : Answer :=
         | .error p => .refused p
       else
         match parseTransaction b with
-        | .ok t => shown "Transaction" b.length t.message
+        | .ok t =>
+          match parse b with
+          | .ok _ => .refused .twoReadings
+          | .error _ => shown "Transaction" b.length t.message
         | .error p => .refused p
 
 def notTextMessage : String := "This is neither hex nor base64."

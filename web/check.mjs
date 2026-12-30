@@ -53,6 +53,8 @@ const messageOf = (b) => b[0] === 129 ? b.subarray(0, Math.max(0, b.length - 64 
 
 const asks = []; // [text, messageOnly]
 for (const b of [...inputs, ...numbers, slowest, heavy(1), heavy(256)]) asks.push([b.toString("hex"), false], [b.toString("base64"), false], [messageOf(b).toString("hex"), true]);
+// Bytes that are a transaction, asked for as a message alone. The last 40 inputs are both.
+inputs.forEach((b, i) => { if (i % 25 === 0 || i >= inputs.length - 40) asks.push([b.toString("hex"), true]); });
 const first = inputs[0].toString("base64"), firstHex = inputs[0].toString("hex");
 const spaced = (t, s) => t.replace(/.{1,7}/g, (x) => x + s[random(s.length)]);
 for (const t of [first, firstHex, slowest.toString("base64")]) for (const s of [[" "], ["\t", "  "], [" ", ""], ["\u00a0"], ["\u200b"], ["\u000b"], ["\u000c"], ["\u2003"]]) asks.push([spaced(t, s), false]);
@@ -88,7 +90,7 @@ function apart(text, n) {
 
 // The tool itself, one run each, for the recorded transactions, those made by hand, the odd texts and some of the broken variants.
 const usage = spawnSync(tool, ["--help"], { encoding: "utf8" }).stderr;
-const single = asks.map((_, i) => i).filter((i) => i < 3 * 108 || i >= 3 * (inputs.length - 97) && i % 7 === 0 || i >= 3 * (inputs.length - 97) && i < 3 * inputs.length || i % 61 === 0);
+const single = asks.map((_, i) => i).filter((i) => i < 3 * 108 || i >= 3 * (inputs.length - 160) && i < 3 * inputs.length || i % 61 === 0);
 const loop = `while IFS= read -r mode && IFS= read -r text; do if [ "$mode" = m ]; then ${tool} --message "$text"; else ${tool} "$text"; fi 2>&1; echo "status $?"; done`;
 (await native(single.map((i) => asks[i]), "bash", ["-c", loop], ([t, m]) => `${m ? "m" : "t"}\n${t}\n`)).forEach((a, j) => {
   const i = single[j];
@@ -104,6 +106,9 @@ different.forEach(fail);
 const count = {};
 for (const w of wanted) { const k = w.match(/^REFUSED/) ? "refused" : { 0: "understood", 3: "not all understood", 2: "no transaction text" }[w.slice(-1)]; count[k] = (count[k] ?? 0) + 1; }
 console.log(`${asks.length} answers compared, ${different.length} different; ${Object.entries(count).map(([k, n]) => `${n} ${k}`).join(", ")} (${seconds()})`);
+const double = wanted.filter((w) => w.startsWith("REFUSED: these bytes can be read in two ways")).length;
+console.log(`${double} refused because they can be read in two ways: the 40 that were made so, in hex and in base64`);
+if (double !== 80) fail("not exactly those 40 can be read in two ways");
 for (const k of ["refused", "understood", "not all understood", "no transaction text"]) if (!count[k]) fail(`no input was ${k}`);
 
 // ---- memory and time ----
