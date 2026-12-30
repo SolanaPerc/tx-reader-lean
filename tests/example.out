@@ -1,0 +1,10 @@
+Transaction, version 0, 298 bytes
+WARNING: this transaction does something that is NOT UNDERSTOOD here
+Instructions: 3
+Signer: LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof (signs, may be changed)
+Fee paid by: LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof
+1. Set the limit of compute units to 30000
+2. Send 1.5 SOL (1500000000 lamports) from LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof to 3qmDhMa92nYu2w1bq51vMKQEwdW7FKo9JjWEEbsyJVYa
+3. NOT UNDERSTOOD (unknown program): program MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr, accounts: 1, bytes of data: 5
+     account LmHQDLm9kZWsakph1wvavr1ukikBGQaThTPSPyK9Bof (signs, may be changed)
+     data 68656c6c6f

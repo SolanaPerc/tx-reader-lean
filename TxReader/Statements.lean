@@ -1,0 +1,154 @@
+import TxReader.Parse
+import TxReader.Say
+import TxReader.Text
+
+/-!
+# TxReader.Statements
+
+What is proved, all in one place. Each `def ... : Prop` below is a claim; the proofs are in `TxReader/Proofs/`, under the
+same names with a small first letter. To judge the library, read this file and the definitions it uses
+(`Message.lean`, `Say.lean`, and the readers in `Parse.lean` only if you want to see how they work).
+-/
+
+set_option autoImplicit false
+
+namespace TxReader
+
+/-! ## Reading and writing -/
+
+/-- **a. What is written can be read.** Every well-formed message, written as bytes, is read back as itself. -/
+def ReadsBack : Prop := ∀ m : Message, WellFormed m → parse (serialize m) = .ok m
+
+/-- **b. What is read is exactly what gets signed.** If some bytes are read as `m`, then `m` is well formed, and writing
+`m` gives the same bytes again, every one of them. -/
+def ReadsExactly : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m → WellFormed m ∧ serialize m = b
+
+/-- So no two different byte strings are read as the same message. -/
+def OneByteString : Prop := ∀ (b b' : Bytes) (m : Message), parse b = .ok m → parse b' = .ok m → b = b'
+
+/-- `a` for whole transactions. -/
+def TransactionReadsBack : Prop :=
+  ∀ t : Transaction, WellFormedTransaction t → parseTransaction (serializeTransaction t) = .ok t
+
+/-- `b` for whole transactions. -/
+def TransactionReadsExactly : Prop :=
+  ∀ (b : Bytes) (t : Transaction), parseTransaction b = .ok t → WellFormedTransaction t ∧ serializeTransaction t = b
+
+/-- Nothing above 1232 bytes is read. -/
+def SizeLimit : Prop := ∀ (b : Bytes) (t : Transaction), parseTransaction b = .ok t → b.length ≤ 1232
+
+/-! ## Accounts -/
+
+/-- **c. Every position exists.** In a message that was read, each instruction's program is an address in the message, and
+not the fee payer's, and each of its accounts is in the account list. -/
+def IndexesExist : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m → ∀ ix ∈ m.instructions,
+  (∃ key, 0 < ix.program.toNat ∧ m.keys[ix.program.toNat]? = some key ∧ (pick (accounts m) ix.program).place = .listed key) ∧
+  ∀ i ∈ ix.accounts, (accounts m)[i.toNat]? = some (pick (accounts m) i)
+
+/-- **c. Who signs and what is writable, for the addresses in the message.** With `s` signers, `rs` of them read-only, and
+`ro` read-only others among `n` addresses: position `i` signs exactly if `i < s`, and is writable exactly if
+`i < s - rs` or `s ≤ i < n - ro`. -/
+def RolesListed : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m → ∀ (i : Nat) (key : Bytes), m.keys[i]? = some key →
+  let s := m.header.signers.toNat
+  let rs := m.header.readOnlySigners.toNat
+  let ro := m.header.readOnlyOthers.toNat
+  (accounts m)[i]? = some ⟨.listed key, decide (i < s), decide (i < s - rs ∨ (s ≤ i ∧ i < m.keys.length - ro))⟩
+
+/-- **c. The same for table entries.** They come after the addresses. None of them signs. The writable ones come first, and
+each is an entry that a look-up of the message names, on the writable or on the read-only side as shown. The last part says
+which entry stands where. -/
+def RolesTables : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
+  (accounts m).length = m.keys.length + m.tableWritable + m.tableReadOnly ∧
+  (∀ (i : Nat) (a : Account), m.keys.length ≤ i → (accounts m)[i]? = some a →
+    a.signs = false ∧ (a.writable = true ↔ i < m.keys.length + m.tableWritable) ∧
+    ∃ l ∈ m.lookups, ∃ entry, a.place = .inTable l.table entry ∧
+      entry ∈ (if a.writable then l.writable else l.readOnly)) ∧
+  ((accounts m).drop m.keys.length).map (·.place) =
+    m.lookups.flatMap (fun l => l.writable.map (Place.inTable l.table)) ++
+      m.lookups.flatMap (fun l => l.readOnly.map (Place.inTable l.table))
+
+/-- **c. One address, one role.** An address in the message has one position, so it cannot be shown as read-only in one
+place and be writable in another. -/
+def OneRole : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m → ∀ (i j : Nat) (x y : Account) (key : Bytes),
+  (accounts m)[i]? = some x → (accounts m)[j]? = some y → x.place = .listed key → y.place = .listed key → i = j
+
+/-- The screen names a fee payer: the first address, a writable signer. -/
+def PayerShown : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
+  ∃ key, m.keys.head? = some key ∧ (say m).payer = some ⟨.listed key, true, true⟩
+
+/-! ## The lines -/
+
+/-- What it means that a line tells the whole truth about an instruction.
+
+* Understood: the program, the accounts and the data of the instruction are exactly those of the action. The action
+  decides every byte of the instruction, so there is nothing in it that the line leaves out.
+* Not understood: the line carries the program, all accounts and all data as they are. -/
+def Tells (m : Message) (ix : Instruction) : Line → Prop
+  | .understood action =>
+    m.keys[ix.program.toNat]? = some action.program ∧
+    ix.accounts.map (fun i => m.keys[i.toNat]?) = action.keys.map some ∧
+    ix.data = action.data
+  | .notUnderstood _ program named data =>
+    (accounts m)[ix.program.toNat]? = some program ∧
+    ix.accounts.map (fun i => (accounts m)[i.toNat]?) = named.map some ∧
+    ix.data = data
+
+/-- **d. Nothing is hidden.** There are as many lines as instructions, and line `i` tells the whole truth about
+instruction `i`. -/
+def NothingHidden : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
+  (say m).lines.length = m.instructions.length ∧
+  ∀ (i : Nat) (ix : Instruction), m.instructions[i]? = some ix → ∃ line, (say m).lines[i]? = some line ∧ Tells m ix line
+
+/-- Where the amount of an action stands in the data (first byte, number of bytes), and the amount. -/
+def Action.amount? : Action → Option (Nat × Nat × Nat)
+  | .sendSol _ _ lamports => some (4, 8, lamports.toNat)
+  | .sendToken _ _ _ _ amount => some (1, 8, amount.toNat)
+  | .sendTokenChecked _ _ _ _ _ amount _ => some (1, 8, amount.toNat)
+  | .approve _ _ _ _ amount => some (1, 8, amount.toNat)
+  | .computeUnitLimit units => some (1, 4, units.toNat)
+  | .computeUnitPrice price => some (1, 8, price.toNat)
+  | .heapSize bytes => some (1, 4, bytes.toNat)
+  | .loadedDataLimit bytes => some (1, 4, bytes.toNat)
+  | _ => none
+
+/-- Which account of the instruction receives something, or may take something, and its address. -/
+def Action.receiver? : Action → Option (Nat × Bytes)
+  | .sendSol _ receiver _ => some (1, receiver)
+  | .sendToken _ _ receiver _ _ => some (1, receiver)
+  | .sendTokenChecked _ _ _ receiver _ _ _ => some (2, receiver)
+  | .approve _ _ delegate _ _ => some (1, delegate)
+  | .closeAccount _ _ receiver _ => some (1, receiver)
+  | .createTokenAccount _ _ _ account _ _ => some (1, account)
+  | _ => none
+
+/-- **d. Amounts and receivers are taken from the right bytes.** The amount in a line is the number, lowest byte first, that
+stands at its place in the data, and the receiver is the address at its position. -/
+def AmountAndReceiver : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
+  ∀ (i : Nat) (ix : Instruction) (action : Action),
+    m.instructions[i]? = some ix → (say m).lines[i]? = some (.understood action) →
+    (∀ start width amount, action.amount? = some (start, width, amount) →
+      start + width ≤ ix.data.length ∧ amount = ofLittleEndian ((ix.data.drop start).take width)) ∧
+    (∀ position key, action.receiver? = some (position, key) →
+      ∃ index, ix.accounts[position]? = some index ∧ m.keys[index.toNat]? = some key)
+
+/-- **d. These actions are always understood.** If an instruction is exactly an action of the list, its line says so. -/
+def ActionsUnderstood : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
+  ∀ (i : Nat) (ix : Instruction) (action : Action), m.instructions[i]? = some ix →
+    action.sizes = true → Tells m ix (.understood action) → (say m).lines[i]? = some (.understood action)
+
+/-- **d. The summary is honest.** The screen says "all understood" exactly if no line is a "not understood" line. -/
+def SummaryHonest : Prop := ∀ m : Message,
+  (say m).allUnderstood = false ↔
+    ∃ (i : Nat) (why : Reason) (program : Account) (named : List Account) (data : Bytes),
+      (say m).lines[i]? = some (.notUnderstood why program named data)
+
+/-- **d. The same in the text.** The text starts with the warning exactly if some line is not understood, and otherwise
+with the sentence that everything was understood. The text of every line is in it. -/
+def TextHonest : Prop := ∀ m : Message,
+  ((say m).text.head? = some (if (say m).allUnderstood then allClear else warning)) ∧ allClear ≠ warning ∧
+  ∀ (i : Nat) (line : Line), (say m).lines[i]? = some line → ∃ before after, (say m).text = before ++ numbered i line ++ after
+
+/-- Two different addresses never have the same text. -/
+def AddressesDiffer : Prop := ∀ key key' : Bytes, key.length = 32 → key'.length = 32 → address key = address key' → key = key'
+
+end TxReader
