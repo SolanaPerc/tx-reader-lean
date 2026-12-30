@@ -51,7 +51,7 @@ awk -v asked="$(echo "$claims" | wc -l)" '
   }' "$LOG/axioms.log" || fail "axioms, see $LOG/axioms.log"
 
 step "3. no shortcuts in the Lean files"
-files=$(git ls-files '*.lean')
+files=$(git ls-files --cached --others --exclude-standard '*.lean')
 if grep -nwE 'sorry|admit|native_decide|bv_decide|axiom|partial|unsafe|extern|implemented_by|csimp|opaque|skipKernelTC' $files; then fail "found above"; fi
 echo "none in $(echo "$files" | wc -l) files"
 

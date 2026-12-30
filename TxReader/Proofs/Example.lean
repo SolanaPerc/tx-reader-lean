@@ -4,7 +4,7 @@ import TxReader.Example
 /-!
 # TxReader.Proofs.Example
 
-Claims about fixed bytes. The kernel computes both sides; no axiom stands for the computation.
+Claims about fixed bytes. The kernel computes both sides itself.
 -/
 
 set_option autoImplicit false
