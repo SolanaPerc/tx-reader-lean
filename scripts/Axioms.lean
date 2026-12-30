@@ -38,3 +38,7 @@ example : TxReader.TextHonest := TxReader.textHonest
 #print axioms TxReader.textHonest
 example : TxReader.AddressesDiffer := TxReader.addressesDiffer
 #print axioms TxReader.addressesDiffer
+example : TxReader.ProgramsNamed := TxReader.programsNamed
+#print axioms TxReader.programsNamed
+example : TxReader.RealTransaction := TxReader.realTransaction
+#print axioms TxReader.realTransaction

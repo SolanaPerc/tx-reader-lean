@@ -205,28 +205,35 @@ function expected(r, accounts, data) {
   if (r.program === ASSOCIATED && accounts.length === 6 && (r.type === "create" || r.type === "createIdempotent"))
     return `Create token account ${i.account} of ${i.wallet} for token ${i.mint}${r.type === "create" ? "" : " if it does not exist"}, paid by ${i.source} (${names[i.tokenProgram]})`;
   if (!names[r.program]) return null;
+  const token2022 = names[r.program] === "Token-2022";
   if (r.type === "transfer" && accounts.length === 3)
     return `Send ${i.amount} units of a token that the message does not name from token account ${i.source} to token account ${i.destination}${by(i.authority)}`;
   if (r.type === "transferChecked" && accounts.length === 4)
-    return `Send ${decimal(i.tokenAmount.amount, i.tokenAmount.decimals)} of token ${i.mint} (${i.tokenAmount.amount} units, ${i.tokenAmount.decimals} decimals) from token account ${i.source} to token account ${i.destination}${by(i.authority)}`;
+    return `Send ${decimal(i.tokenAmount.amount, i.tokenAmount.decimals)} of token ${i.mint} (${i.tokenAmount.amount} units, ${i.tokenAmount.decimals} decimals) from token account ${i.source} to token account ${i.destination}, by authority of ${i.authority} (${names[r.program]}${token2022 ? "; the token may take a fee from this" : ""})`;
   if (r.type === "approve" && accounts.length === 3)
     return `Allow ${i.delegate} to take up to ${i.amount} units from token account ${i.source}${by(i.owner)}`;
   if (r.type === "closeAccount" && accounts.length === 3)
-    return `Close token account ${i.account} and send its SOL to ${i.destination}${by(i.owner)}`;
+    return `Close token account${token2022 ? " or mint" : ""} ${i.account ?? i.mint} and send its SOL to ${i.destination}${by(i.owner)}`;
   if (r.type === "setAuthority" && accounts.length === 2 && rights[i.authorityType])
     return i.newAuthority ? `Give ${rights[i.authorityType]} of ${i.account ?? i.mint} to ${i.newAuthority}${by(i.authority)}`
+      : i.authorityType === "closeAccount" ? `Cancel the separate right to close token account ${i.account}, so that its owner has it again${by(i.authority)}`
       : `Give up ${rights[i.authorityType]} of ${i.account ?? i.mint} for ever${by(i.authority)}`;
   return null;
 }
 
 const kinds = {};
 let understood = 0, open = 0;
+// The whole text has to be the same, line by line: also who signs, what may be changed, and the entries of tables.
 function compareText(bytes, instructions, text, name) {
-  const t = readWeb3(bytes), lines = text.split("\t"), key = (k) => new PublicKey(Uint8Array.from(k)).toBase58();
-  let all = true, at = lines.findIndex((l) => l.startsWith("1. ") );
-  const signers = lines.filter((l) => l.startsWith("Signer: ")).map((l) => l.split(" ")[1]);
-  if (signers.join() !== t.keys.slice(0, t.header[0]).map(key).join()) fail(`${name}: signers`);
-  if (lines[1] !== `Instructions: ${instructions.length}`) fail(`${name}: number of instructions`);
+  const t = readWeb3(bytes), key = (k) => new PublicKey(Uint8Array.from(k)).toBase58();
+  const entries = (side) => t.lookups.flatMap((l) => l[side].map((e) => `entry ${e} of table ${key(l.table)} (its address is not in the message)`));
+  const places = [...t.keys.map(key), ...entries("writable"), ...entries("readOnly")];
+  const account = (i) => {
+    const roles = [t.roles[i][0] === "1" ? "signs" : "", t.roles[i][1] === "1" ? "may be changed" : ""].filter((r) => r);
+    return places[i] + (roles.length ? ` (${roles.join(", ")})` : "");
+  };
+  const lines = [];
+  let all = true;
   instructions.forEach((r, i) => {
     const { accounts, data } = t.instructions[i];
     const fromTable = accounts.some((a) => a >= t.keys.length);
@@ -235,21 +242,20 @@ function compareText(bytes, instructions, text, name) {
       understood++;
       const kind = want.split(" ").slice(0, 3).join(" ").replace(/ [\d.]+ ?.*/, "").replace(/ \w{32,}.*/, "") + (names[r.program] ? ` (${names[r.program]})` : "");
       kinds[kind] = (kinds[kind] ?? 0) + 1;
-      if (lines[at] !== `${i + 1}. ${want}`) fail(`${name}: want "${i + 1}. ${want}", got "${lines[at]}"`);
-      at += 1;
+      lines.push(`${i + 1}. ${want}`);
     } else {
       open++; all = false;
       const known = [SYSTEM, BUDGET, ASSOCIATED, ...Object.keys(names)].includes(r.program);
       const why = !known ? "unknown program" : fromTable ? "an account comes from a look-up table" : "unknown instruction of a known program";
-      const start = `${i + 1}. NOT UNDERSTOOD (${why}): program ${r.program}`;
-      if (!lines[at]?.startsWith(start) || !lines[at].endsWith(`, accounts: ${accounts.length}, bytes of data: ${data.length}`)) fail(`${name}: want "${start}", got "${lines[at]}"`);
-      accounts.forEach((a, j) => { if (a < t.keys.length && !lines[at + 1 + j].startsWith("     account " + key(t.keys[a]))) fail(`${name}: account ${j} of instruction ${i + 1}`); });
-      if (lines[at + accounts.length + 1] !== `     data ${data.length ? hex(data) : "(none)"}`) fail(`${name}: data of instruction ${i + 1}`);
-      at += accounts.length + 2;
+      lines.push(`${i + 1}. NOT UNDERSTOOD (${why}): program ${r.program}, accounts: ${accounts.length}, bytes of data: ${data.length}`,
+        ...accounts.map((a) => "     account " + account(a)), `     data ${data.length ? hex(data) : "(none)"}`);
     }
   });
-  if (at !== lines.length && instructions.length) fail(`${name}: ${lines.length - at} lines too many`);
-  if (lines[0].startsWith("WARNING") === all) fail(`${name}: the first line is "${lines[0]}"`);
+  lines.unshift(all ? "Every instruction was understood" : "WARNING: this transaction does something that is NOT UNDERSTOOD here",
+    `Instructions: ${instructions.length}`, ...t.keys.slice(0, t.header[0]).map((_, i) => "Signer: " + account(i)), `Fee paid by: ${key(t.keys[0])}`);
+  const got = text.split("\t"), at = lines.findIndex((l, i) => l !== got[i]);
+  if (at >= 0) fail(`${name}, line ${at}: want "${lines[at]}", got "${got[at]}"`);
+  else if (got.length !== lines.length) fail(`${name}: ${got.length} lines instead of ${lines.length}`);
 }
 const texts = ask("--text", readable.map((t) => t.bytes));
 readable.forEach((t, i) => compareText(t.bytes, t.instructions, texts[i], t.signature));
@@ -268,6 +274,8 @@ readable.forEach((t, i) => {
     [run(["--message", "--base64", message.toString("base64")]), `Message, ${kind}, ${message.length} bytes`],
   ]) if (r.stdout !== `${head}\n${lines}` || r.status !== status) fail(`command line tool, ${t.signature}: ${r.status} ${r.stdout.slice(0, 200)}`);
 });
+const huge = spawnSync(tool, [], { input: "0".repeat(40000000), encoding: "utf8" });
+if (huge.status !== 1 || !huge.stdout.startsWith("REFUSED: longer")) fail(`command line tool: 40 million digits: ${huge.status} ${huge.signal}`);
 if (spawnSync(tool, ["zz!"]).status !== 2 || spawnSync(tool, ["00"]).status !== 1) fail("command line tool: status of bad input");
 console.log("command line tool: the same lines from hex, from base64 and from the message alone");
 
@@ -342,6 +350,10 @@ for (const p of Object.keys(names)) {
     [[1, 0], [6, 0, 1, ...keyAt(4).slice(1)]], [[1, 2, 0], []], [[1, 2, 0], [5]]]) make(p, accounts, data, {});
 }
 for (const data of [[1, ...le(65536, 4)], [2, ...le(200000, 4)], [3, ...le(big, 8)], [4, ...le(1000000, 4)], [5, 0, 0, 0, 0], [2, 1, 2, 3], []]) make(BUDGET, [], data, {});
+// Two signers, one of them read-only, and accounts from two tables: every role once.
+made.push({ bytes: write({ version: "v0", signatures: [Array(64).fill(7), Array(64).fill(8)], header: [2, 1, 1], keys: [0, 1, 2, 3].map(keyAt), blockhash: keyAt(99),
+  instructions: [{ program: 3, accounts: [0, 1, 2, 3, 4, 5, 6, 7], data: [1, 254] }],
+  lookups: [{ table: keyAt(20), writable: [9], readOnly: [0, 255] }, { table: keyAt(21), writable: [7], readOnly: [] }] }).bytes, instructions: [{ program: bs(3) }] });
 compare("instructions made by hand", made.map((m) => m.bytes));
 ask("--text", made.map((m) => m.bytes)).forEach((text, i) => compareText(made[i].bytes, made[i].instructions, text, `made by hand ${i}`));
 

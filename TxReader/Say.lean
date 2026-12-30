@@ -33,7 +33,8 @@ structure Account where
   place : Place
   /-- It has to sign. -/
   signs : Bool
-  /-- The message asks to change it. -/
+  /-- The message asks to change it. The network may still treat it as read-only (a program that is called, a system
+  address), never the other way round. -/
   writable : Bool
 deriving DecidableEq, Repr
 
@@ -136,9 +137,11 @@ inductive Action where
   | sendTokenChecked (program : TokenProgram) (source mint receiver authority : Bytes) (amount : UInt64) (decimals : UInt8)
   /-- `delegate` may take up to `amount` from `source`. -/
   | approve (program : TokenProgram) (source delegate authority : Bytes) (amount : UInt64)
-  /-- Hand over a right over `target`, an account or a mint, or give it up for ever (`none`). -/
+  /-- Hand over a right over `target`, an account or a mint, or give it up (`none`). To mint and to freeze are then gone for
+  ever. The right to close a token account [goes back to its owner](https://github.com/solana-program/token/blob/a33cf713bb4372a7fdfd530deb43d72db6c5b939/program/src/processor.rs#L462-L471). The ownership cannot be given up: both programs refuse it. -/
   | setAuthority (program : TokenProgram) (target current : Bytes) (kind : Authority) (new : Option Bytes)
-  /-- Close a token account; its SOL goes to `receiver`. -/
+  /-- Close a token account; its SOL goes to `receiver`. Token-2022 [closes a mint](https://github.com/solana-program/token-2022/blob/23050008d15d60009e59f751df398b20ee801fa8/program/src/processor.rs#L1407-L1425)
+  with the same instruction. -/
   | closeAccount (program : TokenProgram) (target receiver authority : Bytes)
   /-- `payer` pays for the token account `account` of `owner` for `mint`. -/
   | createTokenAccount (program : TokenProgram) (how : Creation) (payer account owner mint : Bytes)

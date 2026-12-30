@@ -4,7 +4,8 @@
 # 1. lake build: the library with all proofs, the command line tool and the test program
 # 2. every claim in TxReader/Statements.lean has a proof (scripts/Axioms.lean), and no proof uses an axiom other than propext,
 #    Classical.choice and Quot.sound
-# 3. no sorry, admit, native_decide, bv_decide, axiom, partial, unsafe, extern or implemented_by in any Lean file
+# 3. no sorry, admit, native_decide, bv_decide, axiom, partial, unsafe, extern, implemented_by, csimp, opaque or
+#    skipKernelTC in any Lean file
 # 4. Lean's own second check of the compiled proofs (leanchecker)
 # 5. the tests against @solana/web3.js (tests/compare.mjs) and the example of the README
 # 6. how long one transaction takes
@@ -51,7 +52,7 @@ awk -v asked="$(echo "$claims" | wc -l)" '
 
 step "3. no shortcuts in the Lean files"
 files=$(git ls-files '*.lean')
-if grep -nwE 'sorry|admit|native_decide|bv_decide|axiom|partial|unsafe|extern|implemented_by|csimp' $files; then fail "found above"; fi
+if grep -nwE 'sorry|admit|native_decide|bv_decide|axiom|partial|unsafe|extern|implemented_by|csimp|opaque|skipKernelTC' $files; then fail "found above"; fi
 echo "none in $(echo "$files" | wc -l) files"
 
 step "4. second check of the compiled proofs"

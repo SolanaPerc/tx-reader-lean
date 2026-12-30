@@ -35,6 +35,10 @@ def main (args : List String) : IO UInt32 := do
     | text :: _ => pure text
     | [] => (← IO.getStdin).readToEnd
   let text := String.ofList (raw.toList.filter (!·.isWhitespace))
+  -- Two digits for a byte: anything longer cannot be a transaction, and is not even decoded.
+  if text.length > 2 * maxSize then
+    IO.println s!"REFUSED: {Problem.tooLong.text}"
+    return 1
   let bytes? :=
     if flags.contains "--hex" then fromHex text.toList
     else if flags.contains "--base64" then fromBase64 text.toList

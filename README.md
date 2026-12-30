@@ -35,25 +35,34 @@ Every claim is a definition in [`TxReader/Statements.lean`](TxReader/Statements.
   message has exactly one byte string, and nothing is skipped or left over (`ReadsExactly`, `OneByteString`). The same holds for
   whole transactions with their signatures.
 * **c. Every position exists.** Each program and account of an instruction is an address in the message or a named table entry
-  (`IndexesExist`). Who signs and what is writable follows from the header by an exact rule, each address has one role, and table
-  entries never sign (`RolesListed`, `RolesTables`, `OneRole`, `PayerShown`).
+  (`IndexesExist`). Who signs and what the message asks to change follows from the header by an exact rule, each address in the
+  message has one position, and table entries never sign (`RolesListed`, `RolesTables`, `OneRole`, `PayerShown`).
 * **d. Nothing is hidden.** There is one line per instruction, in order. The program, accounts and data of an understood
-  instruction are exactly those of its line, so there is no byte in it that the line leaves out (`NothingHidden`). Amounts and
-  receivers come from exactly their bytes (`AmountAndReceiver`), and the actions above are always understood (`ActionsUnderstood`).
+  instruction are exactly those of its line, so there is no byte in it that the line leaves out (`NothingHidden`). A line here is
+  a value in Lean, a `Line`; its text is made from it. Amounts and receivers come from exactly their bytes
+  (`AmountAndReceiver`), and the actions above are always understood (`ActionsUnderstood`).
   The text starts with the warning exactly if some instruction is not understood (`SummaryHonest`, `TextHonest`). Two different
-  addresses never have the same text (`AddressesDiffer`).
+  addresses never have the same text (`AddressesDiffer`), and the five programs have their known addresses (`ProgramsNamed`).
+* **A real transaction, from the bytes to the screen.** For one transaction from mainnet the kernel computes the whole text
+  (`RealTransaction`). It is well formed, so the claims above are not about an empty set.
 
 ## What is not proved
 
 * **The signatures.** They are read, not checked.
-* **The screen**, and the device around the library. The wording of a line and the way numbers are written are tested, not proved.
+* **The screen**, and the device around the library. The wording of a line and the way numbers are written are tested, not proved
+  (but for the one transaction above).
 * **The content of look-up tables.** The message names a table and an entry; the address behind it is only on the chain.
 * **What programs do.** The layouts of the instructions above are written into `Say.lean` from the programs' own formats and compared
-  with a node's reading in the tests. Other programs are not understood. A Token-2022 mint can take a fee from a transfer or call
-  another program.
-* **That a transaction is a good idea**, or that the network will accept it. "Understood" means that you see what you sign.
+  with a node's reading in the tests. Other programs are not understood. A Token-2022 mint can take a fee from a transfer (the
+  line says so) or call another program, and a wallet may show its amounts in another scale. "May be changed" is what the message
+  asks for; the network treats some addresses as read-only anyway.
+* **That a transaction is a good idea.** "Understood" means that you see what you sign. The total fee is not computed: the lines show
+  the limit and the price of compute units, and a high price can cost a lot.
+* **That the network will accept it.** The rules for one message are the network's (links in `Message.lean`), but the network also
+  refuses more than 64 instructions, more than 255 accounts in one instruction, more accounts than it locks at once, and an
+  address from a table that is in the list a second time.
 
-The blockhash, and addresses that no instruction uses, are read but not shown. Transactions of version 1 are refused.
+The blockhash, and addresses and table entries that no instruction uses, are read but not shown. Transactions of version 1 are refused.
 
 ## Check it
 
@@ -71,9 +80,12 @@ runs the tests:
   refused here, each for a reason that the test finds on its own: web3.js takes needlessly long lengths, bytes left over at the end,
   data shorter than its stated length, positions that do not exist, addresses listed twice and more. No input is read here and
   refused by web3.js.
-* 64 instructions made by hand: every action, and forms that are almost one.
+* 65 transactions made by hand: every action, forms that are almost one, and one with every kind of account.
+
+For all but the broken variants, the whole text is compared, line by line.
 
 The transactions are in `tests/transactions.json`; `tests/record.mjs` recorded them.
 
 **Speed**, compiled, on one core of a desktop computer: about 16 microseconds to read a transaction of 716 bytes (the average of the
-44), about 0.35 milliseconds with all its text.
+44), about 0.4 milliseconds with all its text. The slowest input we made, one instruction that names a thousand table entries, takes 9
+milliseconds with its text.

@@ -3,8 +3,10 @@ import TxReader.Parse
 import TxReader.Say
 import TxReader.Text
 import TxReader.Input
+import TxReader.Example
 import TxReader.Statements
 import TxReader.Proofs.Parse
 import TxReader.Proofs.Accounts
 import TxReader.Proofs.Say
 import TxReader.Proofs.Text
+import TxReader.Proofs.Example

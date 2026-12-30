@@ -1,13 +1,14 @@
 import TxReader.Parse
 import TxReader.Say
 import TxReader.Text
+import TxReader.Example
 
 /-!
 # TxReader.Statements
 
 What is proved, all in one place. Each `def ... : Prop` below is a claim; the proofs are in `TxReader/Proofs/`, under the
 same names with a small first letter. To judge the library, read this file and the definitions it uses
-(`Message.lean`, `Say.lean`, and the readers in `Parse.lean` only if you want to see how they work).
+(`Message.lean`, `Say.lean`, `Text.lean`, and the readers in `Parse.lean` only if you want to see how they work).
 -/
 
 set_option autoImplicit false
@@ -68,7 +69,7 @@ def RolesTables : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
       m.lookups.flatMap (fun l => l.readOnly.map (Place.inTable l.table))
 
 /-- **c. One address, one role.** An address in the message has one position, so it cannot be shown as read-only in one
-place and be writable in another. -/
+place and be writable in another. This is about the addresses in the message: what stands in a table is not known here. -/
 def OneRole : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m → ∀ (i j : Nat) (x y : Account) (key : Bytes),
   (accounts m)[i]? = some x → (accounts m)[j]? = some y → x.place = .listed key → y.place = .listed key → i = j
 
@@ -80,14 +81,16 @@ def PayerShown : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
 
 /-- What it means that a line tells the whole truth about an instruction.
 
-* Understood: the program, the accounts and the data of the instruction are exactly those of the action. The action
-  decides every byte of the instruction, so there is nothing in it that the line leaves out.
+* Understood: the program, the accounts and the data of the instruction are exactly those of the action, and an address in
+  the data has its 32 bytes. The action decides every byte of the instruction, so there is nothing in it that the line
+  leaves out.
 * Not understood: the line carries the program, all accounts and all data as they are. -/
 def Tells (m : Message) (ix : Instruction) : Line → Prop
   | .understood action =>
     m.keys[ix.program.toNat]? = some action.program ∧
     ix.accounts.map (fun i => m.keys[i.toNat]?) = action.keys.map some ∧
-    ix.data = action.data
+    ix.data = action.data ∧
+    action.sizes = true
   | .notUnderstood _ program named data =>
     (accounts m)[ix.program.toNat]? = some program ∧
     ix.accounts.map (fun i => (accounts m)[i.toNat]?) = named.map some ∧
@@ -134,7 +137,7 @@ def AmountAndReceiver : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m �
 /-- **d. These actions are always understood.** If an instruction is exactly an action of the list, its line says so. -/
 def ActionsUnderstood : Prop := ∀ (b : Bytes) (m : Message), parse b = .ok m →
   ∀ (i : Nat) (ix : Instruction) (action : Action), m.instructions[i]? = some ix →
-    action.sizes = true → Tells m ix (.understood action) → (say m).lines[i]? = some (.understood action)
+    Tells m ix (.understood action) → (say m).lines[i]? = some (.understood action)
 
 /-- **d. The summary is honest.** The screen says "all understood" exactly if no line is a "not understood" line. -/
 def SummaryHonest : Prop := ∀ m : Message,
@@ -150,5 +153,27 @@ def TextHonest : Prop := ∀ m : Message,
 
 /-- Two different addresses never have the same text. -/
 def AddressesDiffer : Prop := ∀ key key' : Bytes, key.length = 32 → key'.length = 32 → address key = address key' → key = key'
+
+/-- The bytes of the five programs are the addresses that people know. -/
+def ProgramsNamed : Prop :=
+  address systemProgram = "11111111111111111111111111111111" ∧
+  address computeBudgetProgram = "ComputeBudget111111111111111111111111111111" ∧
+  address splTokenProgram = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" ∧
+  address token2022Program = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" ∧
+  address associatedTokenProgram = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+
+/-! ## A real transaction -/
+
+/-- **From the bytes to the screen.** A transaction from mainnet (`Example.lean`) is read, so it is well formed, and this is its
+whole text. The claims above are therefore not about an empty set. -/
+def RealTransaction : Prop := ∃ t : Transaction, parseTransaction realBytes = .ok t ∧ WellFormedTransaction t ∧
+  (say t.message).text = [
+    "Every instruction was understood",
+    "Instructions: 3",
+    "Signer: 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (signs, may be changed)",
+    "Fee paid by: 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N",
+    "1. Send 0.005 SOL (5000000 lamports) from 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N to 9CZMaN9hUZR2j8kw5WcTrzgezu1XNXUZSCy4UfZJRbe6",
+    "2. Create token account GHH1AHwzsJmB2Av8iMU61va4pF75LkW5PsPvjUHTevoD of 9CZMaN9hUZR2j8kw5WcTrzgezu1XNXUZSCy4UfZJRbe6 for token A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS if it does not exist, paid by 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (SPL Token)",
+    "3. Send 0.00006871 of token A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS (6871 units, 8 decimals) from token account 5N5mNV2TUaZcsxkQp6vLnwgUayL7dSxwSKjN8SXxWM1U to token account GHH1AHwzsJmB2Av8iMU61va4pF75LkW5PsPvjUHTevoD, by authority of 2snHEaUoikJ4Lm9FMt3KJdPcDsqw2adezPjsaqT1Mq9N (SPL Token)"]
 
 end TxReader

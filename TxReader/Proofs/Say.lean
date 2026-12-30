@@ -111,7 +111,7 @@ theorem listedKeys_iff (l : List Account) (keys : List Bytes) :
 /-! ## One instruction -/
 
 theorem line_understood {m : Message} (h : WellFormed m) (ix : Instruction) (hix : ix ∈ m.instructions) (a : Action) :
-    sayInstruction (accounts m) ix = .understood a ↔ Tells m ix (.understood a) ∧ a.sizes = true := by
+    sayInstruction (accounts m) ix = .understood a ↔ Tells m ix (.understood a) := by
   have hp := (h.programs ix hix).2
   have hpick : (pick (accounts m) ix.program).place = .listed m.keys[ix.program.toNat] := by
     simp [pick, listed_get h _ _ (List.getElem?_eq_getElem hp)]
@@ -137,7 +137,7 @@ theorem line_understood {m : Message} (h : WellFormed m) (ix : Instruction) (hix
   cases hl : listedKeys (ix.accounts.map (pick (accounts m))) with
   | none =>
     simp only [reduceCtorEq, false_iff]
-    rintro ⟨⟨-, e, -⟩, -⟩
+    rintro ⟨-, e, -⟩
     rw [(hkeys _).2 e] at hl
     simp at hl
   | some keys =>
@@ -148,7 +148,7 @@ theorem line_understood {m : Message} (h : WellFormed m) (ix : Instruction) (hix
     cases hr : readAction m.keys[ix.program.toNat] ix.data keys with
     | none =>
       simp only [hr, reduceCtorEq, false_iff]
-      rintro ⟨⟨e1, e2, e3⟩, e4⟩
+      rintro ⟨e1, e2, e3, e4⟩
       rw [(readAction_iff _ _ _ a).2 ⟨e1.symm, e2, e3.symm, e4⟩] at hr
       simp at hr
     | some a' =>
@@ -156,15 +156,15 @@ theorem line_understood {m : Message} (h : WellFormed m) (ix : Instruction) (hix
       constructor
       · rintro rfl
         obtain ⟨e1, e2, e3, e4⟩ := (readAction_iff _ _ _ _).1 hr
-        exact ⟨⟨e1.symm, e2, e3.symm⟩, e4⟩
-      · rintro ⟨⟨e1, e2, e3⟩, e4⟩
+        exact ⟨e1.symm, e2, e3.symm, e4⟩
+      · rintro ⟨e1, e2, e3, e4⟩
         rw [(readAction_iff _ _ _ a).2 ⟨e1.symm, e2, e3.symm, e4⟩] at hr
         exact (Option.some.inj hr).symm
 
 theorem line_tells {m : Message} (h : WellFormed m) (ix : Instruction) (hix : ix ∈ m.instructions) :
     Tells m ix (sayInstruction (accounts m) ix) := by
   cases hl : sayInstruction (accounts m) ix with
-  | understood a => exact ((line_understood h ix hix a).1 hl).1
+  | understood a => exact (line_understood h ix hix a).1 hl
   | notUnderstood why p named data =>
     have hp := (h.programs ix hix).2
     simp only [sayInstruction] at hl
@@ -188,9 +188,9 @@ theorem nothingHidden : NothingHidden := by
   refine ⟨by simp [say], fun i ix hix => ⟨_, by rw [say_line, hix]; rfl, line_tells h ix (List.mem_of_getElem? hix)⟩⟩
 
 theorem actionsUnderstood : ActionsUnderstood := by
-  intro b m hb i ix a hix hs ht
+  intro b m hb i ix a hix ht
   have h := (readsExactly b m hb).1
-  rw [say_line, hix, Option.map_some, (line_understood h ix (List.mem_of_getElem? hix) a).2 ⟨ht, hs⟩]
+  rw [say_line, hix, Option.map_some, (line_understood h ix (List.mem_of_getElem? hix) a).2 ht]
 
 theorem amount_bytes (a : Action) (start width amount : Nat) (h : a.amount? = some (start, width, amount)) :
     start + width ≤ a.data.length ∧ amount = ofLittleEndian ((a.data.drop start).take width) := by
@@ -212,7 +212,7 @@ theorem amountAndReceiver : AmountAndReceiver := by
   obtain ⟨line, h1, h2⟩ := (nothingHidden b m hb).2 i ix hix
   rw [hl] at h1
   obtain rfl := Option.some.inj h1
-  obtain ⟨-, hk, hd⟩ := h2
+  obtain ⟨-, hk, hd, -⟩ := h2
   refine ⟨fun s w v h => hd ▸ amount_bytes a s w v h, fun p key h => ?_⟩
   have e := congrArg (·[p]?) hk
   simp only [List.getElem?_map, receiver_key a p key h, Option.map_some] at e

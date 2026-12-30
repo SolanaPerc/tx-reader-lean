@@ -61,6 +61,16 @@ def TokenProgram.text : TokenProgram → String
   | .splToken => "SPL Token"
   | .token2022 => "Token-2022"
 
+/-- What `CloseAccount` can close: with Token-2022 also a mint. -/
+def TokenProgram.closes : TokenProgram → String
+  | .splToken => "token account"
+  | .token2022 => "token account or mint"
+
+/-- A Token-2022 mint can have a fee that the receiver does not get. -/
+def TokenProgram.fee : TokenProgram → String
+  | .splToken => ""
+  | .token2022 => "; the token may take a fee from this"
+
 def Authority.text : Authority → String
   | .mint => "the right to mint"
   | .freeze => "the right to freeze"
@@ -73,15 +83,17 @@ def Action.text : Action → String
   | .sendToken p source receiver authority amount =>
     s!"Send {amount} units of a token that the message does not name from token account {address source} to token account {address receiver}, by authority of {address authority} ({p.text})"
   | .sendTokenChecked p source mint receiver authority amount decimals =>
-    s!"Send {decimal amount.toNat decimals.toNat} of token {address mint} ({amount} units, {decimals} decimals) from token account {address source} to token account {address receiver}, by authority of {address authority} ({p.text})"
+    s!"Send {decimal amount.toNat decimals.toNat} of token {address mint} ({amount} units, {decimals} decimals) from token account {address source} to token account {address receiver}, by authority of {address authority} ({p.text}{p.fee})"
   | .approve p source delegate authority amount =>
     s!"Allow {address delegate} to take up to {amount} units from token account {address source}, by authority of {address authority} ({p.text})"
   | .setAuthority p target current kind (some new) =>
     s!"Give {kind.text} of {address target} to {address new}, by authority of {address current} ({p.text})"
+  | .setAuthority p target current .close none =>
+    s!"Cancel the separate right to close token account {address target}, so that its owner has it again, by authority of {address current} ({p.text})"
   | .setAuthority p target current kind none =>
     s!"Give up {kind.text} of {address target} for ever, by authority of {address current} ({p.text})"
   | .closeAccount p target receiver authority =>
-    s!"Close token account {address target} and send its SOL to {address receiver}, by authority of {address authority} ({p.text})"
+    s!"Close {p.closes} {address target} and send its SOL to {address receiver}, by authority of {address authority} ({p.text})"
   | .createTokenAccount p how payer account owner mint =>
     s!"Create token account {address account} of {address owner} for token {address mint}{if how = .ifMissing then " if it does not exist" else ""}, paid by {address payer} ({p.text})"
   | .computeUnitLimit units => s!"Set the limit of compute units to {units}"

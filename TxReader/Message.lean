@@ -67,7 +67,7 @@ deriving DecidableEq, Repr
 /-! ## Writing -/
 
 /-- Solana's "compact-u16": a length from 0 to 65535 in one, two or three bytes, seven bits per byte, low bits first.
-This is the shortest form. -/
+This is the shortest form, [the only one that the network accepts](https://github.com/anza-xyz/solana-sdk/blob/e45c2415bc15076e2db390e0aedf7c5bc764b3a7/short-vec/src/lib.rs#L104-L133). -/
 def writeLength (n : Nat) : Bytes :=
   if n < 128 then [UInt8.ofNat n]
   else if n < 16384 then [UInt8.ofNat (n % 128 + 128), UInt8.ofNat (n / 128)]
@@ -111,7 +111,14 @@ def Message.tableReadOnly (m : Message) : Nat := (m.lookups.map (·.readOnly.len
 /-- Accounts written in the message plus accounts from tables. -/
 def Message.accountCount (m : Message) : Nat := m.keys.length + m.tableWritable + m.tableReadOnly
 
-/-- The rules for a message. They are the rules of the network for these fields, and no address may be listed twice. -/
+/-- The rules for a message: the network's checks of the bytes
+([legacy](https://github.com/anza-xyz/solana-sdk/blob/e45c2415bc15076e2db390e0aedf7c5bc764b3a7/message/src/legacy.rs#L166-L200),
+[version 0](https://github.com/anza-xyz/solana-sdk/blob/e45c2415bc15076e2db390e0aedf7c5bc764b3a7/message/src/versions/v0/mod.rs#L124-L204))
+and no address listed twice.
+
+The network [has more limits](https://github.com/anza-xyz/agave/blob/3e2d2a39374b71f33cffdc3f4217edda50b5e43a/runtime-transaction/src/transaction_limits.rs),
+which are not here: how many instructions a transaction has, how many accounts it locks, and that an address from a table is not
+in the list a second time. So a well-formed message can still be refused by the network. -/
 structure WellFormed (m : Message) : Prop where
   /-- Addresses have 32 bytes. -/
   keySizes : ∀ k ∈ m.keys, k.length = 32
